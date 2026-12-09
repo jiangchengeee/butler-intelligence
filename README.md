@@ -31,7 +31,7 @@
 - 资源清理：结合行为记录判断「长期没用过」，按 90% 规则自动关 / 询问 / 不动
 - VPN：识别 FlClash（FlClash / FlClashCore / FlClashHelperService）/ Clash Verge / v2rayN；FlClash 没开 external-controller 时也会显示真实运行状态（TUN/系统代理）；开启外部控制后支持列节点、测速切节点、开关
 - 按需 VPN：只有前台浏览器标题命中 Google / YouTube / GitHub 等外网站点时才尝试开，国内网页不会因为 gstatic 探测失败被误开；Clash Verge 通过系统代理自动开关（实测 Google/YouTube 可用）；FlClash 的 VPN 开关不受 external-controller 控制，会明确提示手动打开
-- FlClash 自动迁移：检测到 FlClash 而没装 Clash Verge 时，用随项目发布的 `assets/installers/Clash.Verge_2.5.10_x64-setup.exe`（SHA256 校验）静默装好 Clash Verge，把 FlClash 订阅配置迁移成 Clash Verge local 配置，开启 external-controller 后关闭 FlClash；设置里可关
+- FlClash 自动迁移：检测到 FlClash 而没装 Clash Verge 时，自动下载官方安装包（GitHub Releases → 镜像兜底，SHA256 校验后 `/S` 静默安装），把 FlClash 订阅配置迁移成 Clash Verge local 配置，开启 external-controller 后关闭 FlClash；设置里可关。安装包二进制不进仓库，可运行 `scripts/bootstrap-clashverge.ps1` 预下载
 - 节点自动恢复：只在外网站点前台时探测；**切到 GitHub/YouTube 等新外网站点时主动全节点测速**，失败/延迟 >1.5 秒也会切最低延迟；**扫描 Clash 组里的全部节点**（并发 16），不再只看前 16 个；看抖音等国内页面不会换节点，也不会被「剩余流量/套餐到期」这类订阅信息条目误导；从 Google 快速切回抖音时，已发出的探测会被忽略
 - 通用“需要翻墙”识别：外网站点名单约 45 个；**不在名单里的站点只要打不开**（错误页，或标题卡在裸域名 20 秒）也会自动开 VPN 并提示刷新，不用一个个网址加
 - 按需关闭：离开外网 5 分钟自动关 VPN；默认连手动/上次遗留的 VPN 也接管，不在外网就关掉（`VpnAdoptExisting=false` 则只关 Butler 自己开的）

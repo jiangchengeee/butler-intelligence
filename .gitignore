@@ -22,3 +22,6 @@ vpn-ui*.png
 vpn-auto*.png
 clashverge-*.png
 butler-ui*.png
+
+# Clash Verge 安装包不随源码分发，按需下载（scripts/bootstrap-clashverge.ps1）
+assets/installers/*.exe

@@ -13,6 +13,12 @@ public sealed class ClashVergeSetupService
     public const string InstallerSha256 = "929DA9303B643B80CE309AB29F618E37A5562F515D1FA55EBF5B86C822504450";
     public const string Version = "2.5.10";
 
+    private static readonly string[] InstallerUrls =
+    {
+        "https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.5.10/Clash.Verge_2.5.10_x64-setup.exe",
+        "https://mirror.ghproxy.com/https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v2.5.10/Clash.Verge_2.5.10_x64-setup.exe"
+    };
+
     private static readonly string[] FlClashProcessNames = { "flclash", "flclashcore", "flclashhelperservice" };
 
     private readonly IAppLog _log;
@@ -53,7 +59,8 @@ public sealed class ClashVergeSetupService
             InstallerBaseDirs: new[]
             {
                 Path.Combine(AppContext.BaseDirectory, "installers"),
-                AppContext.BaseDirectory
+                AppContext.BaseDirectory,
+                Path.Combine(localAppData, "Butler", "installers")
             });
     }
 
@@ -87,7 +94,92 @@ public sealed class ClashVergeSetupService
         return null;
     }
 
-    /// <summary>安装（静默，UAC 授权由系统弹窗）、迁移 FlClash 配置、启动并校验 external-controller。</summary>
+    /// <summary>从 GitHub Releases（镜像兜底）下载安装包到本地缓存目录，校验 SHA256。</summary>
+    public async Task<string?> DownloadInstallerAsync(Action<string>? progress, CancellationToken ct)
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Butler", "installers");
+        Directory.CreateDirectory(dir);
+
+        var target = Path.Combine(dir, InstallerFileName);
+        if (File.Exists(target) && VerifySha256(target))
+            return target;
+
+        foreach (var url in InstallerUrls)
+        {
+            if (await TryDownloadAsync(url, target, useProxy: false, progress, ct))
+                return target;
+            if (await TryDownloadAsync(url, target, useProxy: true, progress, ct))
+                return target;
+        }
+
+        return null;
+    }
+
+    private async Task<bool> TryDownloadAsync(
+        string url, string target, bool useProxy, Action<string>? progress, CancellationToken ct)
+    {
+        try
+        {
+            progress?.Invoke("正在下载 Clash Verge 安装包（约 57MB），视网速 1~3 分钟…");
+
+            var handler = new System.Net.Http.SocketsHttpHandler { UseProxy = true };
+            if (useProxy)
+            {
+                var clash = ClashVergeConfigReader.Read();
+                if (clash.MixedPort > 0)
+                    handler.Proxy = new System.Net.WebProxy($"http://127.0.0.1:{clash.MixedPort}");
+                else
+                    return false;
+            }
+            else
+            {
+                handler.UseProxy = false;
+            }
+
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+                return false;
+
+            var total = response.Content.Headers.ContentLength ?? 0;
+            var part = target + ".part";
+            await using (var src = await response.Content.ReadAsStreamAsync(ct))
+            await using (var dst = File.Create(part))
+            {
+                var buffer = new byte[64 * 1024];
+                long done = 0;
+                var lastReport = DateTimeOffset.MinValue;
+                int read;
+                while ((read = await src.ReadAsync(buffer, ct)) > 0)
+                {
+                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                    done += read;
+                    if (total > 0 && DateTimeOffset.Now - lastReport > TimeSpan.FromSeconds(10))
+                    {
+                        lastReport = DateTimeOffset.Now;
+                        progress?.Invoke($"安装包下载中：{done * 100 / total}%");
+                    }
+                }
+            }
+
+            File.Move(part, target, overwrite: true);
+            if (VerifySha256(target))
+            {
+                progress?.Invoke("安装包下载完成。");
+                return true;
+            }
+
+            File.Delete(target);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"下载安装包失败（{url}）：{ex.Message}");
+            return false;
+        }
+    }
     public async Task<ClashVergeSetupOutcome> EnsureSetupAsync(
         bool installAllowed,
         Action<string>? progress = null,
@@ -108,7 +200,14 @@ public sealed class ClashVergeSetupService
         var installer = FindInstaller();
         if (installer is null)
         {
-            progress?.Invoke($"没有找到 Clash Verge {Version} 安装包（installers\\{InstallerFileName}），请先放到程序目录。");
+            // 安装包不再随源码仓库分发：现场从 GitHub Releases 下载（失败切镜像/代理）。
+            installer = await DownloadInstallerAsync(progress, ct);
+        }
+
+        if (installer is null)
+        {
+            progress?.Invoke($"没有找到 Clash Verge {Version} 安装包，自动下载也失败了；"
+                             + "可以运行 scripts/bootstrap-clashverge.ps1 预下载。");
             return ClashVergeSetupOutcome.Failed;
         }
 
