@@ -272,6 +272,27 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (text.Contains("清理", StringComparison.Ordinal) || text.Contains("缓存", StringComparison.Ordinal))
             return ConfirmAction("清理缓存", new ButlerAction("clean_cache", "all"));
 
+        if (IsClarification(text))
+        {
+            return new ChatReply(
+                "简单说：我是帮你管 Windows 的管家。\n\n" +
+                "能做的事：开/关 VPN、切节点、切游戏/学习/工作/休息、清缓存、" +
+                "关长期没用的后台程序，以及记录习惯后给建议。\n\n" +
+                "你直接说「我想学习」「清理缓存」「网络不好」就行。");
+        }
+
+        if (IsSelfIntroQuestion(text))
+        {
+            return new ChatReply(
+                "我是 Butler，一个本地 Windows 智能管家。\n\n" +
+                "我能：\n" +
+                "1. 按需开关 VPN、切最低延迟节点；\n" +
+                "2. 切换游戏、学习、工作、休息状态；\n" +
+                "3. 清理缓存、关闭长期没用的后台程序（默认只读，执行前确认）；\n" +
+                "4. 记录你的使用习惯，先安静学习，学够了再给建议。\n\n" +
+                "你可以直接说：「我想学习」「打开 B 站」「清理缓存」「网络不好」。");
+        }
+
         if (text.Contains("节点", StringComparison.Ordinal))
             return new ChatReply($"VPN 状态：{_vpn.Status.Message}。你可以在托盘菜单里让我测速并切换最低延迟节点。");
 
@@ -954,6 +975,15 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _lastSuggestionAt = now;
         SuggestionRaised?.Invoke(suggestion);
     }
+
+    private static bool IsClarification(string text) =>
+        new[] { "没听懂", "听不懂", "没明白", "不明白", "没懂", "解释一下", "简单点", "重说" }
+            .Any(word => text.Contains(word, StringComparison.Ordinal));
+
+    private static bool IsSelfIntroQuestion(string text) =>
+        new[] { "你是谁", "你是什么", "你能干", "你能做", "你会什么", "介绍一下", "怎么用", "有什么功能" }
+            .Any(word => text.Contains(word, StringComparison.Ordinal))
+        || text.Trim().Equals("帮助", StringComparison.Ordinal);
 
     private ChatReply OpenCommand(string target)
     {
