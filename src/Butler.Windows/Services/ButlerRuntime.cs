@@ -102,7 +102,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
             new ClashVpnDetector(_processes, settings.VpnSecret, settings.VpnGroup, log),
             new V2rayNVpnDetector(_processes));
         _vpnPolicy = new VpnAutoPolicy(_vpn, () => Settings, log, message => AddChat("系统", message));
-        _webMonitor = new WebStatusMonitor(new HttpWebStatusProbe(), _vpn, () => Settings, log);
+        _webMonitor = new WebStatusMonitor(
+            new HttpWebStatusProbe(), _vpn, () => Settings, log,
+            // 用实时前台窗口判断，避免刚切到抖音、策略循环还没刷新时误换节点。
+            () => VpnAutoPolicy.DetectSite(_foregroundSource.GetForeground()) is not null);
         _webMonitor.Notified += message => Notify(message);
     }
 

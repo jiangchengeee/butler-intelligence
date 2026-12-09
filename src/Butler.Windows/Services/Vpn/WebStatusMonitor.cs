@@ -14,6 +14,7 @@ public sealed class WebStatusMonitor
     private readonly VpnService _vpn;
     private readonly Func<AppSettings> _settings;
     private readonly IAppLog _log;
+    private readonly Func<bool> _isForeignActive;
     private int _failures;
     private DateTimeOffset _lastAdjust = DateTimeOffset.MinValue;
 
@@ -21,12 +22,14 @@ public sealed class WebStatusMonitor
         IWebStatusDetector probe,
         VpnService vpn,
         Func<AppSettings> settings,
-        IAppLog log)
+        IAppLog log,
+        Func<bool>? isForeignActive = null)
     {
         _probe = probe;
         _vpn = vpn;
         _settings = settings;
         _log = log;
+        _isForeignActive = isForeignActive ?? (() => true);
     }
 
     public event Action<string>? Notified;
@@ -45,6 +48,15 @@ public sealed class WebStatusMonitor
 
         _failures++;
         _log.Warn($"网络探测失败（连续 {_failures} 次）");
+
+        // 探测是异步的：可能在 Google 页面发起、切到抖音后才返回。
+        // 这时已经不在外网，绝不能因为这次失败去换节点/报“网页加载失败”。
+        if (!_isForeignActive())
+        {
+            _failures = 0;
+            _log.Info("当前已切到国内页面，忽略这次网络探测失败");
+            return;
+        }
 
         if (_failures < 1 || DateTimeOffset.UtcNow - _lastAdjust < TimeSpan.FromMinutes(2))
             return;
