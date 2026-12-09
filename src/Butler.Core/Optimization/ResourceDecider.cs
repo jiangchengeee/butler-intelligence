@@ -7,10 +7,16 @@ public enum ResourceActionKind
     Ignore
 }
 
+public enum ResourceType
+{
+    Gpu,
+    Memory
+}
+
 /// <summary>对某个后台进程的资源优化决策。</summary>
 public sealed record ResourceAction(
     string ProcessName,
-    string ResourceType,
+    ResourceType ResourceType,
     double NotNeededConfidence,
     ResourceActionKind Kind);
 
@@ -19,7 +25,7 @@ public static class ResourceDecider
 {
     public const double AutoCloseThreshold = 0.9;
 
-    public static ResourceAction Decide(string processName, string resourceType, double notNeededConfidence)
+    public static ResourceAction Decide(string processName, ResourceType resourceType, double notNeededConfidence)
     {
         var kind = notNeededConfidence >= AutoCloseThreshold
             ? ResourceActionKind.AutoClose
