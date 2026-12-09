@@ -107,7 +107,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
             new ConfiguredVpnDetector(() => Settings, log),
             new ClashVpnDetector(_processes, settings.VpnSecret, settings.VpnGroup, log),
             new V2rayNVpnDetector(_processes));
-        _vpnPolicy = new VpnAutoPolicy(_vpn, () => Settings, log, message => AddChat("系统", message));
+        _vpnPolicy = new VpnAutoPolicy(_vpn, () => Settings, log, message => AddChat("系统", message),
+            () => System.Windows.Application.Current?.Dispatcher.Invoke(RefreshForegroundBrowser));
         _webMonitor = new WebStatusMonitor(
             new HttpWebStatusProbe(), _vpn, () => Settings, log,
             // 用实时前台窗口判断，避免刚切到抖音、策略循环还没刷新时误换节点。
@@ -811,8 +812,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     }
 
     private async Task TryAutoSetupClashVergeAsync(VpnStatus status, CancellationToken ct)
-    {
-        if (_clashVergeSetupRunning || !Settings.ClashVergeAutoSetup || _clashVergeSetup.IsInstalled())
+    {        if (_clashVergeSetupRunning || !Settings.ClashVergeAutoSetup || _clashVergeSetup.IsInstalled())
             return;
 
         if (DateTimeOffset.Now - _lastClashVergeSetupAttempt < TimeSpan.FromHours(12))
@@ -888,6 +888,32 @@ public sealed class ButlerRuntime : IAsyncDisposable
         finally
         {
             _localModelSetupRunning = false;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(System.IntPtr hWnd);
+
+    /// <summary>把当前前台浏览器拉回前台并按 F5，帮用户刷新被墙的页面。</summary>
+    private void RefreshForegroundBrowser()
+    {
+        try
+        {
+            var info = _foregroundSource.GetForeground();
+            System.Diagnostics.Process? proc = null;
+            if (info.ProcessId > 0)
+                proc = System.Diagnostics.Process.GetProcessById(info.ProcessId);
+
+            if (proc is not null && proc.MainWindowHandle != IntPtr.Zero)
+            {
+                SetForegroundWindow(proc.MainWindowHandle);
+                System.Threading.Thread.Sleep(150);
+                System.Windows.Forms.SendKeys.SendWait("{F5}");
+            }
+        }
+        catch
+        {
+            // 刷新失败就靠用户手动 F5。
         }
     }
 

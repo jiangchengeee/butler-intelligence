@@ -81,6 +81,7 @@ public sealed class VpnAutoPolicy
     private readonly Func<AppSettings> _settings;
     private readonly IAppLog _log;
     private readonly Action<string> _notify;
+    private readonly Action? _refreshBrowser;
 
     private DateTimeOffset _lastForeignSeen = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
@@ -99,12 +100,14 @@ public sealed class VpnAutoPolicy
         VpnService vpn,
         Func<AppSettings> settings,
         IAppLog log,
-        Action<string> notify)
+        Action<string> notify,
+        Action? refreshBrowser = null)
     {
         _vpn = vpn;
         _settings = settings;
         _log = log;
         _notify = notify;
+        _refreshBrowser = refreshBrowser;
     }
 
     /// <summary>最近 2 分钟是否停留在外网站点；只有这时才做网络探测/换节点。</summary>
@@ -250,7 +253,10 @@ public sealed class VpnAutoPolicy
                     {
                         var fastest = await _vpn.SelectFastestAsync(ct);
                         if (!string.IsNullOrWhiteSpace(fastest))
-                            _notify($"页面仍打不开，{fastest}。按 F5 刷新试试。");
+                        {
+                            _notify($"页面仍打不开，{fastest}。已自动刷新页面。");
+                            _refreshBrowser?.Invoke();
+                        }
                     }
                     else
                     {
@@ -258,9 +264,20 @@ public sealed class VpnAutoPolicy
                         _manualOverride = false;
                         var message = await _vpn.SetEnabledAsync(true, ct);
                         if (_vpn.Status.Enabled)
-                            _notify("检测到网页打不开（可能被墙），已自动开启 VPN；按 F5 或 Ctrl+R 刷新页面。");
+                        {
+                            // 开启后顺手全节点测速，尽量给这个打不开的站点挑个好出口。
+                            var fastest = await _vpn.SelectFastestAsync(ct);
+                            _notify("检测到网页打不开（可能被墙），已自动开启 VPN"
+                                    + (fastest.Contains("已切换", StringComparison.Ordinal)
+                                        ? $"并{fastest[2..]}"
+                                        : "")
+                                    + "，然后刷新页面。");
+                            _refreshBrowser?.Invoke();
+                        }
                         else
+                        {
                             _log.Warn($"为打不开的网页自动开 VPN 失败：{message}");
+                        }
                     }
                 }
 
