@@ -33,7 +33,19 @@ public sealed class ResourceReclaimer
         "textinputhost", "applicationframehost", "audiodg", "msmpeng", "securityhealthservice",
         "nissrv", "searchindexer", "butler", "nvcontainer", "nvdisplay.container",
         "armourycrate", "asusfancontrolservice", "rtkauduservice", "igfxtray",
-        "memory compression", "msedgewebview2"
+        "memory compression", "msedgewebview2",
+
+        // 开发运行时 / 终端 / 构建工具：关掉它们等于直接关掉用户的开发环境，
+        // 尤其 node 往往还是 Butler / DSH / VS Code 的宿主进程。
+        "node", "nodejs", "npm", "npx", "pnpm", "yarn",
+        "dotnet", "msbuild", "vbcscompiler", "roslyn", "csc",
+        "python", "pythonw", "py", "pip", "java", "javaw", "javac",
+        "pwsh", "powershell", "powershell_ise", "cmd", "conhost",
+        "windowsterminal", "wt", "code", "code - insiders", "devenv",
+        "rider64", "idea64", "pycharm64", "webstorm64", "goland64", "clion64",
+        "git", "git-bash", "bash", "wsl", "wslhost", "vmmem", "vmmemwsl",
+        "docker", "dockerd", "com.docker.backend", "postgres", "mysqld",
+        "mongod", "redis-server", "nginx", "caddy", "sshd", "ssh"
     };
 
     private readonly IProcessInventory _processes;
@@ -79,6 +91,7 @@ public sealed class ResourceReclaimer
 
         var groups = _processes.GetProcesses()
             .Where(p => p.WorkingSetBytes >= MinimumWorkingSet)
+            .Where(p => p.Id != Environment.ProcessId && !ProcessSafety.IsAncestor(p.Id))
             .GroupBy(p => ForegroundAppClassifier.Normalize(p.Name), StringComparer.OrdinalIgnoreCase)
             .Select(g => new
             {
@@ -113,9 +126,13 @@ public sealed class ResourceReclaimer
                 && settings.Permission != AiPermissionMode.ReadOnly
                 && _adapter is not null)
             {
+                // 先写审计日志：即使关闭动作把宿主进程一起带走，也能查到是谁做的。
+                _log.Warn($"准备按 90% 规则自动关闭后台程序 {group.Name}（{memory}）");
                 var action = new ButlerAction("close_app", group.Name);
                 if (_adapter.TryExecute(action, out var message))
                 {
+                    _events.Append(new BehaviorEvent(
+                        now, "system", "auto_close", group.Name, null, 0));
                     _log.Info($"按 90% 规则自动关闭后台程序 {group.Name}：{message}");
                     continue;
                 }

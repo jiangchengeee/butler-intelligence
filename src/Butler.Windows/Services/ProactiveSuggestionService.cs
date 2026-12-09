@@ -70,6 +70,7 @@ public sealed class ProactiveSuggestionService
         var processes = _processes.GetProcesses()
             .Where(p => p.WorkingSetBytes >= 500L * 1024 * 1024)
             .Where(p => !p.HasWindow)
+            .Where(p => p.Id != Environment.ProcessId && !ProcessSafety.IsAncestor(p.Id))
             .Where(p => !ResourceReclaimer.ProtectedNames.Contains(ForegroundAppClassifier.Normalize(p.Name)))
             .GroupBy(p => ForegroundAppClassifier.Normalize(p.Name), StringComparer.OrdinalIgnoreCase)
             .Select(g => new

@@ -86,6 +86,38 @@ public class ResourceReclaimerTests
     }
 
     [Fact]
+    public void NodeProcess_IsNeverTouched_EvenInFullAuto()
+    {
+        var inventory = new FakeProcessInventory();
+        inventory.Items.Add(new ProcessInfo(
+            4242, "node", 1200L * 1024 * 1024, Now.AddHours(-3), false, null));
+
+        var settings = new AppSettings
+        {
+            Permission = AiPermissionMode.FullAuto,
+            AllowAutoCloseBackgroundApps = true
+        };
+
+        var reclaimer = new ResourceReclaimer(
+            inventory, new InMemoryEventStore(), () => settings, NullAppLog.Instance);
+
+        Assert.Empty(reclaimer.Scan(Now, "chrome"));
+    }
+
+    [Fact]
+    public void CurrentProcess_IsNeverTouched()
+    {
+        var inventory = new FakeProcessInventory();
+        inventory.Items.Add(new ProcessInfo(
+            Environment.ProcessId, "testhost", 900L * 1024 * 1024, Now.AddHours(-2), false, null));
+
+        var reclaimer = new ResourceReclaimer(
+            inventory, new InMemoryEventStore(), () => new AppSettings(), NullAppLog.Instance);
+
+        Assert.Empty(reclaimer.Scan(Now, "chrome"));
+    }
+
+    [Fact]
     public void SmallProcess_IsIgnored()
     {
         var inventory = new FakeProcessInventory();
@@ -174,6 +206,18 @@ public class ProactiveSuggestionServiceTests
         var suggestion = Assert.Single(suggestions);
         Assert.Contains("heavytool", suggestion.Title);
         Assert.Equal("close_app", suggestion.Action!.Type);
+    }
+
+    [Fact]
+    public void NodeProcess_IsNotSuggested()
+    {
+        var inventory = new FakeProcessInventory();
+        inventory.Items.Add(new ProcessInfo(
+            4242, "node", 1200L * 1024 * 1024, Now.AddHours(-3), false, null));
+
+        var service = new ProactiveSuggestionService(new FakeStartupSource(), inventory);
+
+        Assert.Empty(service.Generate(Events(), Now, null));
     }
 
     [Fact]

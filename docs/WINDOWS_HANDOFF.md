@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 121 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 127 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -91,6 +91,7 @@
   - 否则 0（不动）
 - 0.9 以上 + 设置允许 + 非只读 → 自动关；否则弹建议。
 - 额外 `AutoCloseGuards` 保护 Steam/微信/Discord/网盘/录制软件等，即使 0.95 也不自动杀。
+- `ProcessSafety` 保护 Butler 的所有祖先进程（cmd/PowerShell/DSH/Explorer…）以及 node/dotnet/python/java/终端/IDE/Docker/数据库等开发运行时；`Whitelist` 同时阻止这些进程出现在“关闭建议”里，避免误杀宿主进程。
 
 ### 4.7 VPN ✅
 
@@ -186,7 +187,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 121 个测试通过。
+- [x] 127 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。

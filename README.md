@@ -64,6 +64,7 @@ curl http://localhost:5000/health
 - **默认只读**：只记录、只建议，不自动执行。设置里可切「半自动 / 全自动」。
 - **高风险永不自动**：关机 / 重启 / 跑脚本 / 关 VPN 必须二次确认。
 - **自动关后台默认关闭**：打开后也只有置信度 ≥ 90%、且不在游戏平台/通讯/网盘等保护名单里的程序才会被关。
+- **开发环境永久保护**：`node` / `dotnet` / `python` / `java` / 终端 / IDE / Docker / 数据库等进程既不会被建议关闭，也不会被自动关；Butler 自己的所有祖先进程同样受保护。
 - 关闭悬浮窗只是收到托盘；真正退出请右键托盘「退出 Butler」。
 - 数据都在本地：`%APPDATA%\Butler\butler.db`；日志 `%APPDATA%\Butler\logs\butler.log`。
 
@@ -101,7 +102,7 @@ dotnet build Butler.sln
 dotnet test Butler.sln
 ```
 
-当前：121 个测试（核心 40 + Windows 81）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
+当前：127 个测试（核心 40 + Windows 87）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
 
 ## 架构
 

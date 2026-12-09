@@ -44,6 +44,9 @@ public sealed class WindowsSystemAdapter : ISystemAdapter
     public bool TryExecutePlan(SystemActionPlan plan, out string message)
     {
         var ok = false;
+        var target = plan.Target.Length <= 80 ? plan.Target : plan.Target[..80] + "…";
+        _log.Info($"准备执行系统动作：{plan.Kind} {target}");
+
         try
         {
             ok = plan.Kind switch
