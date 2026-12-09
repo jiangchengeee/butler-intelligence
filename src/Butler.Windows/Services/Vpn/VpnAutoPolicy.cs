@@ -49,6 +49,8 @@ public sealed class VpnAutoPolicy
     private DateTimeOffset _lastForeignSeen = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastHealthCheck = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastFastestAt = DateTimeOffset.MinValue;
+    private string? _lastFastestSite;
     private string? _lastSite;
     private string? _autoSite;
     private bool _autoEnabled;
@@ -179,8 +181,22 @@ public sealed class VpnAutoPolicy
             if (_autoEnabled)
                 _autoSite = site;
 
+            // 切到新的外网站点（GitHub/YouTube 等）时主动全节点测速，
+            // 避免“gstatic 能通但 GitHub 很慢”时一直不换节点。
+            if (!string.Equals(site, _lastFastestSite, StringComparison.OrdinalIgnoreCase)
+                && now - _lastFastestAt >= TimeSpan.FromMinutes(2))
+            {
+                _lastFastestSite = site;
+                _lastFastestAt = now;
+                var fastest = await _vpn.SelectFastestAsync(ct);
+                if (!string.IsNullOrWhiteSpace(fastest))
+                    _notify($"检测到 {site}，{fastest}");
+            }
+
             // 已经开了 VPN 但节点很慢/挂了：最多每分钟检查一次，自动切最低延迟。
-            if (now - _lastHealthCheck >= TimeSpan.FromSeconds(60))
+            // 刚做过全节点测速时先跳过，避免同一分钟重复扫 40 多个节点。
+            if (now - _lastHealthCheck >= TimeSpan.FromSeconds(60)
+                && now - _lastFastestAt >= TimeSpan.FromSeconds(60))
             {
                 _lastHealthCheck = now;
                 var health = await _vpn.EnsureHealthyAsync(ct);

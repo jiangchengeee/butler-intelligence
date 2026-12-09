@@ -26,6 +26,7 @@ public sealed class VpnService : IDisposable
     private readonly Func<AppSettings> _settings;
     private readonly VpnManager _manager;
     private readonly IAppLog _log;
+    private readonly SemaphoreSlim _gate = new(1, 1);
     private IVpnController? _controller;
     private DateTimeOffset _resolvedAt = DateTimeOffset.MinValue;
 
@@ -39,6 +40,19 @@ public sealed class VpnService : IDisposable
     public VpnStatus Status { get; private set; } = VpnStatus.NotDetected;
 
     public async Task<VpnStatus> RefreshAsync(bool force = false, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            return await RefreshCoreAsync(force, ct);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<VpnStatus> RefreshCoreAsync(bool force, CancellationToken ct)
     {
         var settings = _settings();
         if (!settings.VpnAutoDetect)
@@ -131,14 +145,15 @@ public sealed class VpnService : IDisposable
 
     public async Task<string> SetEnabledAsync(bool enabled, CancellationToken ct = default)
     {
-        if (await EnsureControllerAsync(ct) is null)
-            return "没有识别到可控制的 VPN 客户端";
-
+        await _gate.WaitAsync(ct);
         try
         {
+            if (await EnsureControllerAsync(ct) is null)
+                return "没有识别到可控制的 VPN 客户端";
+
             await _controller!.SetEnabledAsync(enabled, ct);
             _log.Info($"VPN {(enabled ? "开启" : "关闭")}");
-            await RefreshAsync(force: true, ct);
+            await RefreshCoreAsync(force: true, ct);
             return enabled ? "VPN 已开启" : "VPN 已关闭";
         }
         catch (Exception ex)
@@ -146,30 +161,39 @@ public sealed class VpnService : IDisposable
             _log.Error("切换 VPN 失败", ex);
             return $"切换 VPN 失败：{ex.Message}";
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<string> SelectFastestAsync(CancellationToken ct = default)
     {
-        var controller = await EnsureControllerAsync(ct);
-        if (controller is FlClashVpnController)
-        {
-            return "FlClash 当前未开启 external-controller，无法在这里测速切节点；"
-                   + "请在 FlClash 里切换，或在 FlClash 设置中开启外部控制后重试。";
-        }
-
-        if (controller is not ClashVpnController clash)
-            return "当前 VPN 客户端不支持节点切换（仅 Clash 系）";
-
+        await _gate.WaitAsync(ct);
         try
         {
+            var controller = await EnsureControllerAsync(ct);
+            if (controller is FlClashVpnController)
+            {
+                return "FlClash 当前未开启 external-controller，无法在这里测速切节点；"
+                       + "请在 FlClash 里切换，或在 FlClash 设置中开启外部控制后重试。";
+            }
+
+            if (controller is not ClashVpnController clash)
+                return "当前 VPN 客户端不支持节点切换（仅 Clash 系）";
+
             var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
-            await RefreshAsync(force: true, ct);
+            await RefreshCoreAsync(force: true, ct);
             return node is null ? "没有测到可用节点" : $"已切换到最低延迟节点：{node}";
         }
         catch (Exception ex)
         {
             _log.Error("VPN 测速选节点失败", ex);
             return $"选择节点失败：{ex.Message}";
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
@@ -178,63 +202,72 @@ public sealed class VpnService : IDisposable
         if (!_settings().VpnAutoAdjust)
             return null;
 
-        if (await EnsureControllerAsync(ct) is null)
-            return "网页加载失败，但没有识别到可自动调整的 VPN";
-
-        if (_controller is FlClashVpnController flclash)
-        {
-            try
-            {
-                await flclash.SetEnabledAsync(true, ct);
-                await RefreshAsync(force: true, ct);
-                return "网页加载失败，已尝试开启 FlClash 系统代理；节点切换请在 FlClash 里操作。";
-            }
-            catch (Exception ex)
-            {
-                _log.Error("FlClash 自动调整失败", ex);
-                return $"FlClash 自动调整失败：{ex.Message}";
-            }
-        }
-
-        if (_controller is ClashVpnController clash)
-        {
-            try
-            {
-                var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
-                await RefreshAsync(force: true, ct);
-                return node is null
-                    ? "网页加载失败，但没有测到可用节点"
-                    : $"网页加载失败，已切换到最低延迟节点：{node}";
-            }
-            catch (Exception ex)
-            {
-                _log.Error("Clash 节点自动切换失败", ex);
-                return $"节点自动切换失败：{ex.Message}";
-            }
-        }
-
+        await _gate.WaitAsync(ct);
         try
         {
-            var adjuster = new VpnAutoAdjuster(_controller!, _settings().VpnGroup);
-            var message = await adjuster.HandleAsync(WebStatus.Failed, ct);
-            await RefreshAsync(force: true, ct);
-            return message;
+            if (await EnsureControllerAsync(ct) is null)
+                return "网页加载失败，但没有识别到可自动调整的 VPN";
+
+            if (_controller is FlClashVpnController flclash)
+            {
+                try
+                {
+                    await flclash.SetEnabledAsync(true, ct);
+                    await RefreshCoreAsync(force: true, ct);
+                    return "网页加载失败，已尝试开启 FlClash 系统代理；节点切换请在 FlClash 里操作。";
+                }
+                catch (Exception ex)
+                {
+                    _log.Error("FlClash 自动调整失败", ex);
+                    return $"FlClash 自动调整失败：{ex.Message}";
+                }
+            }
+
+            if (_controller is ClashVpnController clash)
+            {
+                try
+                {
+                    var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
+                    await RefreshCoreAsync(force: true, ct);
+                    return node is null
+                        ? "网页加载失败，但没有测到可用节点"
+                        : $"网页加载失败，已切换到最低延迟节点：{node}";
+                }
+                catch (Exception ex)
+                {
+                    _log.Error("Clash 节点自动切换失败", ex);
+                    return $"节点自动切换失败：{ex.Message}";
+                }
+            }
+
+            try
+            {
+                var adjuster = new VpnAutoAdjuster(_controller!, _settings().VpnGroup);
+                var message = await adjuster.HandleAsync(WebStatus.Failed, ct);
+                await RefreshCoreAsync(force: true, ct);
+                return message;
+            }
+            catch (Exception ex)
+            {
+                _log.Error("VPN 自动调整失败", ex);
+                return $"VPN 自动调整失败：{ex.Message}";
+            }
         }
-        catch (Exception ex)
+        finally
         {
-            _log.Error("VPN 自动调整失败", ex);
-            return $"VPN 自动调整失败：{ex.Message}";
+            _gate.Release();
         }
     }
 
     /// <summary>VPN 已开启时检查当前节点延迟；过高或测不通就切到最低延迟节点。</summary>
     public async Task<string?> EnsureHealthyAsync(CancellationToken ct = default)
     {
-        if (!Status.Enabled || _controller is not ClashVpnController clash)
-            return null;
-
+        await _gate.WaitAsync(ct);
         try
         {
+            if (!Status.Enabled || _controller is not ClashVpnController clash)
+                return null;
+
             var status = await clash.GetStatusAsync(ct);
             if (string.IsNullOrWhiteSpace(status?.Node))
                 return null;
@@ -243,7 +276,7 @@ public sealed class VpnService : IDisposable
             if (!ClashVpnController.IsRealNode(status!.Node))
             {
                 var real = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
-                await RefreshAsync(force: true, ct);
+                await RefreshCoreAsync(force: true, ct);
                 return real is null
                     ? "当前节点不是可用节点，且没有测到替代节点"
                     : $"当前节点不是可用节点，已切换到 {real}";
@@ -267,7 +300,7 @@ public sealed class VpnService : IDisposable
                 return null;
 
             var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
-            await RefreshAsync(force: true, ct);
+            await RefreshCoreAsync(force: true, ct);
             return node is null
                 ? "当前节点延迟过高，且没有测到可用节点"
                 : $"节点 {status.Node} 延迟 {delay}ms，已切换到 {node}";
@@ -277,20 +310,32 @@ public sealed class VpnService : IDisposable
             _log.Warn($"检查 VPN 节点健康失败：{ex.Message}");
             return null;
         }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     private async Task<IVpnController?> EnsureControllerAsync(CancellationToken ct)
     {
         if (_controller is null)
-            await RefreshAsync(force: true, ct);
+            await RefreshCoreAsync(force: true, ct);
         return _controller;
     }
 
     public void Dispose()
     {
-        if (_controller is IDisposable disposable)
-            disposable.Dispose();
-        _controller = null;
+        _gate.Wait();
+        try
+        {
+            if (_controller is IDisposable disposable)
+                disposable.Dispose();
+            _controller = null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 }
 

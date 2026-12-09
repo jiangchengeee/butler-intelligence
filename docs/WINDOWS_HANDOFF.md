@@ -1,4 +1,4 @@
-﻿# Butler Intelligence · Windows 开发交接文档
+# Butler Intelligence · Windows 开发交接文档
 
 > 更新：2026-12-09。Windows 桌面层已落地并通过自检，本文档记录实现位置、验收状态和后续可做的事。
 
@@ -104,6 +104,7 @@
 - `FlClashVpnDetector`：识别 `FlClash` / `FlClashCore` / `FlClashHelperService` 三个真实进程；从 `%APPDATA%\com.follow\clash\shared_preferences.json` + `config.yaml` 读取 TUN、系统代理、mixed-port、external-controller。没开外部控制时返回 `FlClashVpnController`，显示“运行中 · TUN/系统代理 · 切节点请在 FlClash 里操作”，不再误报未识别。
 - `ConfiguredVpnDetector`：优先探测 `VpnControllerUrl`；`ClashVpnDetector`：按进程名 + 常见端口 9090/9097/9091/6170/9099；`V2rayNVpnDetector`：系统代理开关。
 - `WebStatusMonitor`：只在 VPN 已开启**且最近 2 分钟停留在外网站点**时探测 gstatic；每 20 秒一次，失败一次就切最低延迟节点（2 分钟冷却）。看抖音等国内页面不会探测/换节点。
+- `VpnAutoPolicy`：切到新的外网站点（GitHub/YouTube 等）时主动 `SelectFastestAsync` 全节点测速（同一站点 2 分钟内不重复），解决“gstatic 正常但 GitHub 慢”不换节点的问题。
 - 订阅信息条目（剩余流量/套餐到期/流量/到期等）会被 `IsSelectableNode` 过滤，不会切换过去。
 - `VpnService.EnsureHealthyAsync`：外网站点停留时每 60 秒检查当前节点延迟，>1500ms 自动换最低延迟；策略组（自动选择/节点选择）跳过直接测延迟。
 - 聊天输入「网络不好」「换节点」会立刻触发最低延迟节点选择。
