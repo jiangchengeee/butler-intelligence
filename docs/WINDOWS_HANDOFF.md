@@ -98,7 +98,9 @@
 - `ClashVpnController`：`GET /proxies` 列节点、`PUT /proxies/{group}` 切节点、`PATCH /configs` 开关、`GET /proxies/{node}/delay` 测速；支持 `Authorization: Bearer`。
 - `FlClashVpnDetector`：识别 `FlClash` / `FlClashCore` / `FlClashHelperService` 三个真实进程；从 `%APPDATA%\com.follow\clash\shared_preferences.json` + `config.yaml` 读取 TUN、系统代理、mixed-port、external-controller。没开外部控制时返回 `FlClashVpnController`，显示“运行中 · TUN/系统代理 · 切节点请在 FlClash 里操作”，不再误报未识别。
 - `ConfiguredVpnDetector`：优先探测 `VpnControllerUrl`；`ClashVpnDetector`：按进程名 + 常见端口 9090/9097/9091/6170/9099；`V2rayNVpnDetector`：系统代理开关。
-- `WebStatusMonitor`：只在 VPN 已开启时探测 gstatic；失败用于换节点，不再用全局探测决定是否开 VPN。
+- `WebStatusMonitor`：只在 VPN 已开启时探测 gstatic；每 20 秒一次，失败一次就切最低延迟节点（2 分钟冷却），不再用全局探测决定是否开 VPN。
+- `VpnService.EnsureHealthyAsync`：外网站点停留时每 60 秒检查当前节点延迟，>1500ms 自动换最低延迟；策略组（自动选择/节点选择）跳过直接测延迟。
+- 聊天输入「网络不好」「换节点」会立刻触发最低延迟节点选择。
 - `VpnAutoPolicy`：前台浏览器标题命中 Google/YouTube/GitHub 等才尝试开；离开外网 5 分钟（`VpnIdleDisableMinutes`）自动关；只关 Butler 自己开的，不关用户手动开的。
 - **Clash Verge**：`ClashVergeVpnDetector` 读取 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml` 的 external-controller/secret/mixed-port，通过系统代理注册表开关 VPN（不碰 TUN），`CanAutoToggle=true`，已实测 Google/YouTube 自动开启。
 - **FlClash 限制**：FlClash 会把它自己的 VPN 开关状态同步回配置，external-controller 的 `PATCH /configs tun` 会被改回 false；FlClash 下 Butler 只能检测并提示“请打开 FlClash 的 VPN 开关”，不能真正自动开。

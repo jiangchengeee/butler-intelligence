@@ -48,6 +48,8 @@ public sealed class VpnAutoPolicy
 
     private DateTimeOffset _lastForeignSeen = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastHealthCheck = DateTimeOffset.MinValue;
+    private string? _lastSite;
     private string? _autoSite;
     private bool _autoEnabled;
 
@@ -122,6 +124,12 @@ public sealed class VpnAutoPolicy
         if (site is not null)
             _lastForeignSeen = now;
 
+        if (!string.Equals(site, _lastSite, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSite = site;
+            _lastHealthCheck = DateTimeOffset.MinValue;
+        }
+
         if (site is null)
         {
             if (!status.Enabled)
@@ -151,6 +159,16 @@ public sealed class VpnAutoPolicy
         {
             if (_autoEnabled)
                 _autoSite = site;
+
+            // 已经开了 VPN 但节点很慢/挂了：最多每分钟检查一次，自动切最低延迟。
+            if (now - _lastHealthCheck >= TimeSpan.FromSeconds(60))
+            {
+                _lastHealthCheck = now;
+                var health = await _vpn.EnsureHealthyAsync(ct);
+                if (!string.IsNullOrWhiteSpace(health))
+                    _notify(health);
+            }
+
             return;
         }
 
@@ -185,7 +203,12 @@ public sealed class VpnAutoPolicy
         {
             _autoEnabled = true;
             _autoSite = site;
+            _lastHealthCheck = DateTimeOffset.Now;
             _notify($"检测到 {site}，已自动开启 VPN；如果页面已经报错，刷新一下即可。");
+
+            var health = await _vpn.EnsureHealthyAsync(ct);
+            if (!string.IsNullOrWhiteSpace(health))
+                _notify(health);
         }
         else
         {

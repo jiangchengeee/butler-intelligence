@@ -156,7 +156,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             Task.Run(() => RunLoopAsync("idle", TimeSpan.FromSeconds(15), IdleTickAsync, ct), ct),
             Task.Run(() => RunLoopAsync("suggestions",
                 TimeSpan.FromMinutes(Math.Max(1, Settings.SuggestionIntervalMinutes)), SuggestionTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("vpn", TimeSpan.FromSeconds(60), VpnTickAsync, ct), ct)
+            Task.Run(() => RunLoopAsync("vpn", TimeSpan.FromSeconds(20), VpnTickAsync, ct), ct)
         };
 
         AddChat("系统", "Butler 已启动，正在后台学习你的使用习惯。默认只读模式，不会擅自执行动作。");
@@ -247,6 +247,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         // 明确提到 Google/YouTube 等外网站点时，先把 VPN 打开。
         await _vpnPolicy.EnsureForTextAsync(text, ct);
+
+        if (text.Contains("换节点", StringComparison.Ordinal)
+            || text.Contains("网络不好", StringComparison.Ordinal)
+            || text.Contains("网络卡", StringComparison.Ordinal))
+        {
+            var message = await _vpn.SelectFastestAsync(ct);
+            return new ChatReply(message);
+        }
 
         if (text.StartsWith("打开", StringComparison.Ordinal))
             return OpenCommand(text[2..].Trim());

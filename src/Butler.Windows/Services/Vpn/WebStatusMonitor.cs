@@ -5,7 +5,7 @@ using Butler.Windows.Models;
 
 namespace Butler.Windows.Services.Vpn;
 
-/// <summary>网络探测：连续失败两次才尝试切 VPN，5 分钟冷却，避免一次抖动就折腾节点。</summary>
+/// <summary>网络探测：VPN 已开启时一次失败就尝试切到最低延迟节点，2 分钟冷却避免反复折腾。</summary>
 public sealed class WebStatusMonitor
 {
     public const string DefaultProbeUrl = "https://www.gstatic.com/generate_204";
@@ -46,7 +46,7 @@ public sealed class WebStatusMonitor
         _failures++;
         _log.Warn($"网络探测失败（连续 {_failures} 次）");
 
-        if (_failures < 2 || DateTimeOffset.UtcNow - _lastAdjust < TimeSpan.FromMinutes(5))
+        if (_failures < 1 || DateTimeOffset.UtcNow - _lastAdjust < TimeSpan.FromMinutes(2))
             return;
 
         _lastAdjust = DateTimeOffset.UtcNow;

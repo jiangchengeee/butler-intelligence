@@ -196,6 +196,23 @@ public sealed class VpnService : IDisposable
             }
         }
 
+        if (_controller is ClashVpnController clash)
+        {
+            try
+            {
+                var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
+                await RefreshAsync(force: true, ct);
+                return node is null
+                    ? "网页加载失败，但没有测到可用节点"
+                    : $"网页加载失败，已切换到最低延迟节点：{node}";
+            }
+            catch (Exception ex)
+            {
+                _log.Error("Clash 节点自动切换失败", ex);
+                return $"节点自动切换失败：{ex.Message}";
+            }
+        }
+
         try
         {
             var adjuster = new VpnAutoAdjuster(_controller!, _settings().VpnGroup);
@@ -207,6 +224,48 @@ public sealed class VpnService : IDisposable
         {
             _log.Error("VPN 自动调整失败", ex);
             return $"VPN 自动调整失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>VPN 已开启时检查当前节点延迟；过高或测不通就切到最低延迟节点。</summary>
+    public async Task<string?> EnsureHealthyAsync(CancellationToken ct = default)
+    {
+        if (!Status.Enabled || _controller is not ClashVpnController clash)
+            return null;
+
+        try
+        {
+            var status = await clash.GetStatusAsync(ct);
+            if (string.IsNullOrWhiteSpace(status?.Node))
+                return null;
+
+            // 自动选择/节点选择这类是策略组，没有直接的 delay，交给组自己的 URLTest。
+            if (await clash.IsGroupAsync(status!.Node!, ct))
+                return null;
+
+            int delay;
+            try
+            {
+                delay = await clash.GetNodeDelayAsync(status!.Node!, ct);
+            }
+            catch
+            {
+                delay = int.MaxValue;
+            }
+
+            if (delay <= 1500)
+                return null;
+
+            var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
+            await RefreshAsync(force: true, ct);
+            return node is null
+                ? "当前节点延迟过高，且没有测到可用节点"
+                : $"节点 {status.Node} 延迟 {delay}ms，已切换到 {node}";
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"检查 VPN 节点健康失败：{ex.Message}");
+            return null;
         }
     }
 

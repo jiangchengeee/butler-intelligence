@@ -209,7 +209,7 @@ public sealed class ClashVpnController : IVpnController, IDisposable
         {
             try
             {
-                var delay = await GetDelayAsync(node, ct);
+                var delay = await GetNodeDelayAsync(node, ct);
                 return (Node: node, Delay: delay);
             }
             catch
@@ -238,7 +238,15 @@ public sealed class ClashVpnController : IVpnController, IDisposable
         return best.Node;
     }
 
-    private async Task<int> GetDelayAsync(string node, CancellationToken ct)
+    public async Task<bool> IsGroupAsync(string name, CancellationToken ct = default)
+    {
+        var proxies = await GetProxiesAsync(ct);
+        return proxies is not null
+               && proxies.TryGetValue(name, out var proxy)
+               && proxy.All is { Count: > 0 };
+    }
+
+    public async Task<int> GetNodeDelayAsync(string node, CancellationToken ct)
     {
         using var response = await _http.GetAsync(
             $"proxies/{Uri.EscapeDataString(node)}/delay" +
