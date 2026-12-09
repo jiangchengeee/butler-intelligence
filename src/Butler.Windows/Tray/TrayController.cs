@@ -224,6 +224,22 @@ public sealed class TrayController : IDisposable
 
     private static Icon CreateIcon()
     {
+        try
+        {
+            var resource = System.Windows.Application.GetResourceStream(
+                new Uri("Assets/Butler.ico", UriKind.Relative));
+            if (resource?.Stream is not null)
+            {
+                using var stream = resource.Stream;
+                using var embedded = new Icon(stream);
+                return (Icon)embedded.Clone();
+            }
+        }
+        catch
+        {
+            // 退回到运行时绘制。
+        }
+
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;

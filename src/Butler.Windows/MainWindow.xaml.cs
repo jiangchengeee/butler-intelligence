@@ -78,7 +78,7 @@ public partial class MainWindow : Window
             vm.IsSettingsOpen = !vm.IsSettingsOpen;
     }
 
-    private void OnMinimize(object sender, RoutedEventArgs e) => Hide();
+    private void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Hide();
 

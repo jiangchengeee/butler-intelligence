@@ -71,7 +71,8 @@
 
 - `TrayController`：显示悬浮窗、切状态、AI 权限、VPN（测速/开/关）、开机自启、退出。
 - `AutostartManager`：HKCU `Software\Microsoft\Windows\CurrentVersion\Run`，值名 `ButlerIntelligence`，命令带 `--background`。
-- 托盘图标运行时绘制（紫色 B），无外部资源依赖。
+- 应用图标 `Assets/Butler.ico`：嵌入 exe、窗口、任务栏、托盘；`ShowInTaskbar=True`，最小化到任务栏，点任务栏恢复。
+- `scripts/create-shortcut.ps1`：生成桌面 `Butler.lnk`，图标取 exe 内嵌图标。
 
 ### 4.5 WPF 悬浮窗 ✅
 

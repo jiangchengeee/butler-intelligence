@@ -21,7 +21,8 @@
 **Windows 桌面层**（`src/Butler.Windows`）：
 
 - WPF 悬浮窗：当前状态、显存/内存/CPU、VPN、建议卡片、聊天输入
-- 托盘常驻 + 开机自启（HKCU，无需管理员）
+- 托盘常驻 + 开机自启（HKCU，无需管理员）；任务栏显示 Butler 图标，最小化后点任务栏恢复
+- 应用图标 + 桌面快捷方式（`scripts/create-shortcut.ps1`）
 - 前台窗口采集器：进程名、窗口标题、持续时长，5 分钟自动落一段
 - 空闲检测：超过阈值切省电电源计划 / 关显示器；回来后询问进入什么状态
 - 系统动作：开网页、启动/关闭程序、跑 PowerShell、改电源计划/通知/音量/主题、清缓存、关机/重启/锁屏/睡眠
@@ -52,7 +53,11 @@ dotnet run --project src/Butler.Windows
 powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-产物在 `publish\Butler.exe`，自包含单文件，目标机器不需要预装 .NET。双击运行即可；首次启动会在 `%APPDATA%\Butler` 创建设置、日志和行为库。
+产物在 `publish\Butler.exe`，自包含单文件，目标机器不需要预装 .NET。双击运行即可；首次启动会在 `%APPDATA%\Butler` 创建设置、日志和行为库。想生成桌面快捷方式：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1
+```
 
 更详细的操作见 [docs/使用说明.md](docs/使用说明.md)。
 

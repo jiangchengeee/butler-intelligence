@@ -16,6 +16,7 @@ artifacts/
 test-tmp/
 ui.png
 ui-*.png
+taskbar.png
 screen.png
 vpn-ui*.png
 vpn-auto*.png
