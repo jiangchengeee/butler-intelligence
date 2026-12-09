@@ -25,4 +25,14 @@ public class ProcessSafetyTests
         Assert.False(ProcessSafety.IsAncestor(0));
         Assert.False(ProcessSafety.IsAncestor(-1));
     }
+
+    [Fact]
+    public void ButlerProcess_IsExcludedFromLearning()
+    {
+        Assert.True(ProcessSafety.IsButlerProcess("Butler"));
+        Assert.True(ProcessSafety.IsButlerProcess("butler.exe"));
+        Assert.True(ProcessSafety.IsButlerProcess("self", Environment.ProcessId));
+        Assert.False(ProcessSafety.IsButlerProcess("chrome", 12345));
+        Assert.False(ProcessSafety.IsButlerProcess("notepad"));
+    }
 }

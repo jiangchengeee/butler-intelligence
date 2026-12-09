@@ -52,6 +52,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private string _lastForeground = string.Empty;
     private string _lastTitle = string.Empty;
+    private bool _selfForeground;
     private DateTimeOffset _lastPredictionAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastMineAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSuggestionAt = DateTimeOffset.MinValue;
@@ -556,6 +557,26 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var info = _foregroundSource.GetForeground();
         var now = DateTimeOffset.Now;
 
+        // Butler 自己是管家主体，不算“用户在使用某个程序”，不进入行为学习。
+        if (ProcessSafety.IsButlerProcess(info.ProcessName, info.ProcessId))
+        {
+            if (!_selfForeground)
+            {
+                var selfSegment = _segments.Flush(now);
+                if (selfSegment is not null)
+                    AppendForeground(selfSegment);
+                _segments.Reset();
+                _selfForeground = true;
+            }
+
+            _lastForeground = "Butler";
+            _lastTitle = "管家自身（不参与学习）";
+            await _vpnPolicy.TickAsync(info, ct);
+            return;
+        }
+
+        _selfForeground = false;
+
         var segment = _segments.Tick(now, info);
         if (segment is not null)
             AppendForeground(segment);
@@ -661,6 +682,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (segment.Duration < TimeSpan.FromSeconds(1))
             return;
 
+        // 兜底：即使调用方没拦住，也不把 Butler 自己写进行为库。
+        if (ProcessSafety.IsButlerProcess(segment.Info.ProcessName, segment.Info.ProcessId))
+            return;
+
         var title = segment.Info.WindowTitle;
         if (title.Length > 200)
             title = title[..200];
@@ -749,7 +774,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _lastMineAt = now;
         try
         {
-            var candidates = new BehaviorMiner(minEvents: 3, minConfidence: 0.6).Mine(events);
+            var learnableEvents = events
+                .Where(e => !ProcessSafety.IsButlerProcess(e.ForegroundApp))
+                .ToList();
+            var candidates = new BehaviorMiner(minEvents: 3, minConfidence: 0.6).Mine(learnableEvents);
             var existing = _catalog.States
                 .Select(s => s.Name)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);

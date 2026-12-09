@@ -7,7 +7,8 @@ namespace Butler.Windows.Services;
 public sealed record ForegroundInfo(
     string ProcessName,
     string WindowTitle,
-    string? ExecutablePath = null)
+    string? ExecutablePath = null,
+    int ProcessId = 0)
 {
     public static readonly ForegroundInfo Empty = new("未知程序", string.Empty);
 }
@@ -44,11 +45,11 @@ public sealed class Win32ForegroundWindowSource : IForegroundWindowSource
             if (string.IsNullOrWhiteSpace(name))
                 name = "未知程序";
 
-            return new ForegroundInfo(name, title.ToString(), path);
+            return new ForegroundInfo(name, title.ToString(), path, (int)pid);
         }
         catch
         {
-            return new ForegroundInfo("未知程序", title.ToString());
+            return new ForegroundInfo("未知程序", title.ToString(), null, (int)pid);
         }
     }
 }

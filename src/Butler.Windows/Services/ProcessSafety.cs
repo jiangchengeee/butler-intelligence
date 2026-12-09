@@ -19,6 +19,23 @@ public static class ProcessSafety
     public static bool IsAncestor(int processId) =>
         processId > 0 && Ancestors.Value.Contains(processId);
 
+    /// <summary>Butler 自身（发布版进程 Butler.exe，或调试用的 dotnet 宿主）不参与行为学习。</summary>
+    public static bool IsButlerProcess(string? processName, int processId = 0)
+    {
+        if (processId > 0 && processId == Environment.ProcessId)
+            return true;
+
+        var name = ForegroundAppClassifier.Normalize(processName);
+        if (name.Equals("butler", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("butler.windows", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var current = ForegroundAppClassifier.Normalize(
+            System.Diagnostics.Process.GetCurrentProcess().ProcessName);
+        return current.Contains("butler", StringComparison.OrdinalIgnoreCase)
+               && name.Equals(current, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static HashSet<int> FindAncestors()
     {
         var result = new HashSet<int>();
