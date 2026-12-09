@@ -87,6 +87,12 @@
 - 生成 `ProactiveSuggestion`（Title、Description、可选 Action、Confidence）。
 - 按 `ConfidencePolicy` 决定自动执行还是询问；默认只建议、不擅自改动。
 
+### 4.11 学习状态特殊交互
+
+- 刷题卡住检测：识别前台是 LeetCode / 洛谷 / 编辑器，配合 `IIdleDetector` 长时间无操作，弹悬浮窗问"需要提示吗"。
+- 视频学习提问：识别 B 站 / YouTube 等视频平台，优先拿字幕生成基础选择题；无字幕则降级为"看完后考你概括 / 自测"。
+- 提示生成走 LLM 链（本地 Ollama → DeepSeek → 规则），本地答不上自动切 DeepSeek。
+
 ### 4.7 VPN 检测与控制
 
 - 实现多个 `IVpnDetector`（FlClash / Clash Verge / v2rayN 等），用进程名 + 控制端口探测识别。
