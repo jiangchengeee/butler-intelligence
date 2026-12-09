@@ -1,6 +1,6 @@
-# Smart Butler
+# Butler Intelligence
 
-一个"从你的行为里长出状态"的 Windows 个人自动化引擎。
+一个"从你的行为里长出状态"的 Windows 个人自动化引擎（智能管家）。
 
 ## 核心思想
 
