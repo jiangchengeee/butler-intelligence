@@ -4,7 +4,7 @@ using Butler.Core.Abstractions;
 namespace Butler.Core.Infrastructure;
 
 /// <summary>本地 Ollama 实现，走原生 /api/generate 并强制 JSON 输出。</summary>
-public sealed class OllamaLLMProvider : ILLMProvider
+public sealed class OllamaLLMProvider : ILLMProvider, IDisposable
 {
     private readonly HttpClient _http;
     private readonly string _model;
@@ -64,6 +64,8 @@ public sealed class OllamaLLMProvider : ILLMProvider
 
         using var _ = await _http.SendAsync(request, ct);
     }
+
+    public void Dispose() => _http.Dispose();
 }
 
 public sealed record OllamaResponse(string Response);

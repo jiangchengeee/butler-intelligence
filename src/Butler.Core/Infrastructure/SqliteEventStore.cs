@@ -8,6 +8,7 @@ namespace Butler.Core.Infrastructure;
 public sealed class SqliteEventStore : IEventStore, IDisposable
 {
     private readonly SqliteConnection _connection;
+    private readonly object _gate = new();
 
     public SqliteEventStore(string connectionString)
     {
@@ -59,43 +60,49 @@ public sealed class SqliteEventStore : IEventStore, IDisposable
 
     public void Append(BehaviorEvent evt)
     {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO behavior_events
-                (timestamp, state_id, action_type, payload, foreground_app, duration_ms)
-            VALUES
-                ($timestamp, $state_id, $action_type, $payload, $foreground_app, $duration_ms);
-            """;
-        cmd.Parameters.AddWithValue("$timestamp", evt.Timestamp.ToString("O"));
-        cmd.Parameters.AddWithValue("$state_id", evt.StateId);
-        cmd.Parameters.AddWithValue("$action_type", evt.ActionType);
-        cmd.Parameters.AddWithValue("$payload", (object?)evt.Payload ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$foreground_app", (object?)evt.ForegroundApp ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("$duration_ms", evt.DurationMs);
-        cmd.ExecuteNonQuery();
+        lock (_gate)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO behavior_events
+                    (timestamp, state_id, action_type, payload, foreground_app, duration_ms)
+                VALUES
+                    ($timestamp, $state_id, $action_type, $payload, $foreground_app, $duration_ms);
+                """;
+            cmd.Parameters.AddWithValue("$timestamp", evt.Timestamp.ToString("O"));
+            cmd.Parameters.AddWithValue("$state_id", evt.StateId);
+            cmd.Parameters.AddWithValue("$action_type", evt.ActionType);
+            cmd.Parameters.AddWithValue("$payload", (object?)evt.Payload ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$foreground_app", (object?)evt.ForegroundApp ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$duration_ms", evt.DurationMs);
+            cmd.ExecuteNonQuery();
+        }
     }
 
     public IReadOnlyList<BehaviorEvent> GetAll()
     {
-        var events = new List<BehaviorEvent>();
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            SELECT timestamp, state_id, action_type, payload, foreground_app, duration_ms
-            FROM behavior_events
-            ORDER BY id;
-            """;
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        lock (_gate)
         {
-            events.Add(new BehaviorEvent(
-                DateTimeOffset.Parse(reader.GetString(0)),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.IsDBNull(5) ? 0L : reader.GetInt64(5)));
+            var events = new List<BehaviorEvent>();
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT timestamp, state_id, action_type, payload, foreground_app, duration_ms
+                FROM behavior_events
+                ORDER BY id;
+                """;
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                events.Add(new BehaviorEvent(
+                    DateTimeOffset.Parse(reader.GetString(0)),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4),
+                    reader.IsDBNull(5) ? 0L : reader.GetInt64(5)));
+            }
+            return events;
         }
-        return events;
     }
 
     public void Dispose() => _connection.Dispose();

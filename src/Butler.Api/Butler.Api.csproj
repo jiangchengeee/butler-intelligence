@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Butler.Core\Butler.Core.csproj" />
+    <ProjectReference Include="..\Butler.Server\Butler.Server.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -1,163 +1,215 @@
 # Butler Intelligence · Windows 开发交接文档
 
-> 目的：让接手 Windows 开发的 AI / 开发者**无需回溯聊天记录**，直接照本文档干活。
-> 更新日期：2026-12-09。核心层已完成，本文档只讲 Windows 侧要补的东西。
+> 更新：2026-12-09。Windows 桌面层已落地并通过自检，本文档记录实现位置、验收状态和后续可做的事。
 
 ## 1. 项目是什么
 
-一个 Windows 桌面"智能管家"：学习用户日常行为，自动挖掘出状态和操作序列，在合适时机给建议或代为执行，并管理资源（显存/内存/VPN/能耗）。详细设计见仓库根目录 `策划书.md`，本文档是它的 Windows 实施清单。
+一个 Windows 桌面「智能管家」：学习用户日常行为，自动挖掘状态和操作序列，在合适时机给建议或代为执行，并管理资源（显存/内存/VPN/能耗）。完整设计见仓库根目录 `策划书.md`，使用说明见 `docs/使用说明.md`。
 
-## 2. 当前已完成（核心层，平台无关）
+## 2. 当前进度
 
-- 解决方案 `Butler.sln`：
-  - `src/Butler.Core`：类库（领域模型 + 引擎 + 服务 + 抽象接口）
-  - `src/Butler.Api`：ASP.NET Core Minimal API（本地后端）
-  - `src/Butler.Cli`：控制台演示
-  - `tests/Butler.Core.Tests`：xUnit 单测（当前 32 个全过）
-- 已实现能力：状态机、执行引擎、SQLite 行为存储、n-gram 预测、行为挖掘（时段+程序+工作日/周末、典型序列、置信度）、意图识别（LLM+规则回退）、候选状态命名、LLM 多级路由（本地 Ollama → DeepSeek → 规则）、游戏感知路由、资源优化决策、VPN 控制抽象。
-- 构建：需 .NET 8 SDK。`dotnet build Butler.sln`，`dotnet test Butler.sln`。
+解决方案 `Butler.sln`：
 
-## 3. 核心层已定义的抽象（Windows 必须实现）
+| 项目 | 作用 |
+|------|------|
+| `src/Butler.Core` | 领域模型、状态机、挖掘、预测、LLM 路由（平台无关） |
+| `src/Butler.Server` | 本地 API 端点定义，供 CLI 后端与桌面端共用 |
+| `src/Butler.Api` | ASP.NET Core 本地后端（单独调试 / 部署） |
+| `src/Butler.Cli` | 控制台演示 |
+| `src/Butler.Windows` | **WPF 桌面端**：悬浮窗、托盘、采集、系统动作、资源、VPN、学习 |
+| `tests/Butler.Core.Tests` | 核心 40 个测试 |
+| `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-所有接口都在 `Butler.Core.Abstractions` / `Butler.Core.Vpn`：
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 121 个测试全过。
 
-- `ISystemAdapter.Execute(ButlerAction action)`：真正执行系统动作。
-- `IIdleDetector.GetIdleDuration()`：检测用户空闲时长。
-- `IVpnController`：`ListNodesAsync / SelectNodeAsync / SetEnabledAsync`。
-- `IVpnDetector`：`DetectAsync()` 返回对应 `IVpnController`。
-- `IEventStore`：已有 `SqliteEventStore` 实现，直接用。
-- `ILLMProvider`：已有 DeepSeek / Ollama / Null / Fallback / GamingAware，直接用。
+## 3. 核心抽象与 Windows 实现
 
-## 4. Windows 要做的模块（按依赖顺序）
+| 抽象 | Windows 实现 | 位置 |
+|------|--------------|------|
+| `ISystemAdapter` | `WindowsSystemAdapter` | `Services/WindowsSystemAdapter.cs` |
+| `IIdleDetector` | `WindowsIdleDetector`（GetLastInputInfo） | `Services/WindowsIdleDetector.cs` |
+| `IVpnController` | `ClashVpnController`、`SystemProxyVpnController` | `Services/Vpn/` |
+| `IVpnDetector` | `ConfiguredVpnDetector`、`ClashVpnDetector`、`V2rayNVpnDetector` | `Services/Vpn/VpnDetectors.cs` |
+| `IEventStore` | 复用 `SqliteEventStore` | `Butler.Core` |
+| `ILLMProvider` | 复用 Ollama/DeepSeek/Fallback/GamingAware | `Butler.Core` |
 
-### 4.1 前台窗口采集器（最关键，先做）
+## 4. Windows 模块（已完成）
 
-用途：填充 `BehaviorEvent.ForegroundApp` 和 `BehaviorEvent.DurationMs`，这是行为挖掘的输入，没有它挖掘就是空的。
+### 4.1 前台窗口采集 ✅
 
-- 周期性（建议 5~10 秒）调用 `GetForegroundWindow` + `GetWindowText` / `QueryFullProcessImageName` 拿当前前台程序名。
-- 统计每个前台程序连续持续时间，作为 `DurationMs`。
-- 发现状态切换（当前前台程序变化）时，把上一个程序的一段行为通过 `POST /events` 写进后端。
-- 同时：检测前台是不是"游戏"（可用已知游戏进程名/GPU 占用判断），是则 `POST /gaming {"gaming":true}`，不是则发 false。
+- `Win32ForegroundWindowSource`：`GetForegroundWindow` + `GetWindowText` + `GetWindowThreadProcessId`。
+- `WindowSegmentTracker`：程序变化或 5 分钟 flush 时输出一段 `WindowSegment`。
+- `ButlerRuntime.AppendForeground` 写入：
+  `BehaviorEvent(End, CurrentStateId, "foreground", title, processName, DurationMs)`。
+- 轮询间隔 `ForegroundPollSeconds`（默认 5 秒）。
 
-### 4.2 系统执行适配层 `WindowsSystemAdapter`
+### 4.2 系统执行适配层 ✅
 
-实现 `ISystemAdapter.Execute(ButlerAction)`，按 `ButlerAction.Type` 分发：
+`SystemActionPlanner` 先解析成计划（纯函数、可测），`WindowsSystemAdapter` 再执行：
 
-- `open_url` → 默认浏览器打开 Payload。
-- `launch_app` → 启动 Payload 里的 exe 路径。
-- `close_app` → 关闭指定进程。
-- `run_script` → 执行 PowerShell 脚本。
-- `set_system` → 解析 Payload（如 `power_plan=high_performance`、`notifications=off`、`volume=30`），调 Windows API / PowerShell。
-- `clean_cache` → 清理临时文件（`%TEMP%`、浏览器缓存等，注意安全）。
-- `shutdown` → 关机/重启，**必须二次确认**。
+| Type | 行为 |
+|------|------|
+| `open_url` | 只允许 http/https，默认浏览器打开 |
+| `launch_app` | 展开环境变量，ShellExecute 启动 |
+| `close_app` | 先 CloseMainWindow，1.5 秒不退再 Kill；保护系统进程 |
+| `run_script` | PowerShell `-EncodedCommand` 或 `-File`，60 秒超时，高风险 |
+| `set_system` | `power_plan` / `notifications` / `volume` / `theme` / `autostart=off:<name>` |
+| `clean_cache` | `%TEMP%`、`%LOCALAPPDATA%\Temp`、浏览器 Cache、`%WINDIR%\Temp` 中 1 天前文件 |
+| `shutdown` | `shutdown` / `restart` / `sleep` / `lock` / `abort`，支持 `delay=`，高风险 |
 
-### 4.3 空闲检测与休眠（`IIdleDetector`）
+风险映射：打开网页/程序 Low；关程序/改设置/清缓存 Medium；脚本/电源/未知 High。
 
-- 用 `GetLastInputInfo` 计算空闲时长。
-- 超过阈值（建议 10~15 分钟）→ 降能耗（切省电电源计划、关屏幕或睡眠）。
-- 监听系统唤醒事件（`SystemEvents.SessionSwitch` / `Resume`）→ 恢复后弹悬浮窗问"现在进入什么状态"。
+### 4.3 空闲检测与降能耗 ✅
 
-### 4.4 托盘 + 开机自启
+- `WindowsIdleDetector`：`GetLastInputInfo` + `Environment.TickCount`，处理 49.7 天回绕。
+- `IdleWatcher`：只做边沿检测，`IdleEntered` / `Resumed` 事件。
+- `ButlerRuntime`：空闲进入时记录 `idle` 事件、保存当前电源计划，按 `IdleBehavior` 切省电 / 关显示器 / 睡眠；回来恢复电源计划并发「欢迎回来」建议卡片。
+- 默认 15 分钟，配置 `IdleMinutes`。
 
-- 托盘图标：右键菜单（打开悬浮窗 / 退出 / 开关 AI / 切状态）。
-- 开机自启：写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 注册表项。
+### 4.4 托盘 + 开机自启 ✅
 
-### 4.5 WPF 悬浮窗（交互核心）
+- `TrayController`：显示悬浮窗、切状态、AI 权限、VPN（测速/开/关）、开机自启、退出。
+- `AutostartManager`：HKCU `Software\Microsoft\Windows\CurrentVersion\Run`，值名 `ButlerIntelligence`，命令带 `--background`。
+- 托盘图标运行时绘制（紫色 B），无外部资源依赖。
 
-功能（设计见 `策划书.md` 3 节"建议呈现"）：
+### 4.5 WPF 悬浮窗 ✅
 
-- 一个可拖动的轻量窗口，始终置顶可选。
-- 内置 AI 聊天输入框：对话 → 调后端 `/intent` 或未来新增的对话接口。
-- 电脑面板：显示当前状态、显存占用、VPN 状况。
-- 预测到"可能的下一步"时弹建议卡片，带「打开」/「忽略」按钮。
-- 置信度 ≥ 0.9（`ConfidencePolicy.AutoExecuteThreshold`）可直接代为执行；低于 0.9 询问；关机/重启永不自动、必须二次确认。
+- 无边框半透明卡片、可拖动、可置顶（`Topmost` 绑定）、关闭收托盘。
+- 当前状态 + 状态按钮组（游戏/学习/工作/休息）。
+- 电脑面板：显存 / 内存 / CPU 进度条、VPN 状态、测速切节点。
+- 建议卡片：置信度、风险、执行/忽略；高风险二次确认弹窗。
+- AI 聊天：规则命令 + 意图识别 + LLM 对话（JSON 回复），失败有规则兜底。
+- 设置面板：置顶 / 开机自启 / 允许自动关后台 / 权限模式 / 打开日志。
 
-### 4.6 资源监控与清理
+### 4.6 资源监控与清理 ✅
 
-- GPU 显存：解析 `nvidia-smi --query-gpu=memory.used --format=csv`（或 NVML）。
-- 内存：Windows API（`GlobalMemoryStatusEx`）或按进程读 `Process.WorkingSet64`。
-- 对每个后台进程，结合行为挖掘推断"该程序 90% 不需要"（`ResourceDecider.Decide`）：
-  - `AutoClose` → 直接 `close_app`。
-  - `Ask` → 悬浮窗询问。
-  - `Ignore` → 不动。
+- `WindowsResourceMonitor`：`nvidia-smi`（name, used, total）、`GlobalMemoryStatusEx`、`GetSystemTimes`；无 NVIDIA 时显存显示不可用。
+- `ResourceReclaimer`：按进程名聚合内存，排除前台/启动项/白名单，置信度：
+  - 行为记录从未出现且运行 ≥1h → 0.95
+  - 14 天未出现且运行 ≥1h → 0.92
+  - 2 天未出现 → 0.6（询问）
+  - 否则 0（不动）
+- 0.9 以上 + 设置允许 + 非只读 → 自动关；否则弹建议。
+- 额外 `AutoCloseGuards` 保护 Steam/微信/Discord/网盘/录制软件等，即使 0.95 也不自动杀。
 
-### 4.10 主动建议未知选项
+### 4.7 VPN ✅
 
-- 枚举后台程序、开机自启项、系统设置（电源计划 / 通知 / VPN 等），找出"用户从未使用 / 从未改动"的项。
-- 生成 `ProactiveSuggestion`（Title、Description、可选 Action、Confidence）。
-- 按 `ConfidencePolicy` 决定自动执行还是询问；默认只建议、不擅自改动。
+- `ClashVpnController`：`GET /proxies` 列节点、`PUT /proxies/{group}` 切节点、`PATCH /configs` 开关、`GET /proxies/{node}/delay` 测速；支持 `Authorization: Bearer`。
+- `ConfiguredVpnDetector`：优先探测 `VpnControllerUrl`；`ClashVpnDetector`：按进程名 + 常见端口 9090/9097/9091/6170/9099；`V2rayNVpnDetector`：系统代理开关。
+- `WebStatusMonitor`：探测 gstatic 204，连续失败 2 次且距上次调整 ≥5 分钟才调用 `VpnAutoAdjuster`，避免抖动。
+- 已知限制：FlClash 必须开启 external-controller；v2rayN 只能开关系统代理，不能列节点。
 
-### 4.11 学习状态特殊交互
+### 4.8 本地模型 ✅
 
-- 刷题卡住检测：识别前台是 LeetCode / 洛谷 / 编辑器，配合 `IIdleDetector` 长时间无操作，弹悬浮窗问"需要提示吗"。
-- 视频学习提问：识别 B 站 / YouTube 等视频平台，优先拿字幕生成基础选择题；无字幕则降级为"看完后考你概括 / 自测"。
-- 提示生成走 LLM 链（本地 Ollama → DeepSeek → 规则），本地答不上自动切 DeepSeek。
+沿用核心路由：本地 Ollama → DeepSeek → 规则。游戏状态通过 `GamingAwareLLMProvider.IsGaming` 触发 `UnloadAsync`，并把推理切到 API 链。配置项与核心文档一致。
 
-### 4.7 VPN 检测与控制
+### 4.9 主动建议 ✅
 
-- 实现多个 `IVpnDetector`（FlClash / Clash Verge / v2rayN 等），用进程名 + 控制端口探测识别。
-- 识别到 Clash 系后，实现 `ClashVpnController` 调本地控制 API：
-  - `GET /proxies` 列节点，`GET /proxies/{group}/delay` 测延迟。
-  - `PUT /proxies/{group}` 切节点，`PATCH /configs` 切模式。
-  - 关闭：切直连或停系统代理 / TUN。
-- 注意：本机 FlClash 的 `external-controller` 当前为空，需在 FlClash 设置里开启并设端口（如 `127.0.0.1:9090`）和密钥。
-- 网页加载失败自动调整：实现 `IWebStatusDetector`（浏览器插件 / 网络探测），失败时调核心 `VpnAutoAdjuster` 切节点，并在悬浮窗提示用户。
+`ProactiveSuggestionService` 输出：
+- HKCU 启动项中「行为记录里从没主动用过」的项 → 建议 `autostart=off:<name>`；
+- 无窗口、占内存 ≥500MB、运行 ≥30 分钟且从未在前台出现过的后台程序 → 建议关闭；
+- 学习状态但通知仍开启 → 建议关通知。
+- 6 小时冷却 + 标题去重；冷启动事件 <10 条时不判断「从没用过」。
 
-### 4.8 本地模型（Ollama）
+### 4.10 学习状态特殊交互 ✅
 
-- 目标机装 Ollama，`ollama pull qwen2.5:3b`（或 7b）。
-- 后端已按"本地优先、DeepSeek 兜底"路由，配置见第 6 节。
-- 模型 `keep_alive` 默认 5 分钟，空闲自动卸载；进入游戏状态会自动卸载并直连 DeepSeek。
+- `ForegroundAppClassifier`：刷题站/编辑器/视频站/浏览器/游戏。
+- `LearningAssistant`：同一刷题/编辑器窗口 + 空闲 ≥3 分钟 + 停留 ≥8 分钟 → 卡住提示（20 分钟冷却）。
+- 视频学习 ≥10 分钟且切走 → 出题；LLM 不可用降级为「概括 + 自测」开放题。
+- 提示/出题走 LLM 链，失败用规则文案。
+
+### 4.11 本地 API 内嵌 ✅
+
+`Butler.Server.ButlerApiHost` 在桌面进程内启动 Kestrel，只监听 `127.0.0.1`，端口被占自动顺延 10 个。桌面端与 API 共享同一个 `ButlerServices`（同一 SQLite、同一 LLM 路由），避免两套数据。
 
 ## 5. 已有 API 端点
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/health` | 健康检查 |
-| POST | `/events` | 写一条行为事件（JSON 为 `BehaviorEvent`） |
+| GET | `/health` | 健康检查 + gaming + 事件数 |
+| POST | `/events` | 写一条行为事件 |
 | GET | `/events` | 读全部事件 |
 | GET | `/mine` | 挖掘候选状态 |
-| POST | `/predict` | 预测下一步（body: `{recent:[...]}`） |
-| POST | `/intent` | 意图识别（body: `{input, states:[...]}`） |
-| POST | `/name` | 给候选状态起名（body: `CandidateState`） |
-| POST | `/gaming` | 切游戏模式（body: `{gaming:true/false}`） |
+| GET | `/sessions?minutes=30` | 会话切分 |
+| POST | `/predict` | 预测下一步 |
+| POST | `/intent` | 意图识别 |
+| POST | `/name` | 候选状态命名 |
+| POST | `/gaming` | 切游戏模式 |
 
-## 6. 配置项（appsettings 或环境变量）
+## 6. 配置项
 
-- `DbPath`：SQLite 文件路径，默认 `butler.db`。
-- `Ollama:Enabled` / `Ollama:BaseUrl` / `Ollama:Model` / `Ollama:KeepAlive`。
-- `DeepSeek:ApiKey` 或环境变量 `DEEPSEEK_API_KEY`：DeepSeek 兜底 key，可选。
+`%APPDATA%\Butler\settings.json`（`AppSettings`）：
+
+- `ApiEnabled` / `ApiPort`
+- `AlwaysOnTop` / `AutoStart` / `StartMinimized`
+- `Permission`：ReadOnly / SemiAuto / FullAuto
+- `AllowAutoCloseBackgroundApps`
+- `OllamaEnabled` / `OllamaBaseUrl` / `OllamaModel` / `OllamaKeepAlive`
+- `DeepSeekApiKey`（建议用环境变量 `DEEPSEEK_API_KEY`）
+- `VpnAutoDetect` / `VpnControllerUrl` / `VpnSecret` / `VpnGroup` / `VpnAutoAdjust`
+- `IdleMinutes` / `IdleBehavior`
+- `ForegroundPollSeconds` / `MetricsPollSeconds` / `SuggestionIntervalMinutes`
+- `CurrentStateId` / `CustomStates`
+- `GamingProcesses`（默认内置常见游戏）
 
 ## 7. 关键数据模型
 
-- `BehaviorEvent(Timestamp, StateId, ActionType, Payload, ForegroundApp=null, DurationMs=0)`
-- `ButlerAction(Type, Payload)`：动作类型 `open_url / launch_app / close_app / run_script / set_system / clean_cache / shutdown`
-- `CandidateState`：挖掘产出（含 `Confidence`、`TypicalSequence`）
+- `BehaviorEvent(Timestamp, StateId, ActionType, Payload, ForegroundApp, DurationMs)`
+- `ButlerAction(Type, Payload)`
+- `CandidateState(...)`
+- `ButlerSuggestion(Kind, Title, Description, Action, Confidence, Risk, Payload)`
+- `StateDefinition(Id, Name, Description, Sequence)`
 
-## 8. 关键决策规则（务必遵守）
+## 8. 决策规则
 
-- 置信度按风险分级（`ConfidencePolicy`）：
-  - 低风险（打开网页/程序）：≥ 0.8 自动执行。
-  - 中风险（调设置/关后台）：≥ 0.9 自动执行。
-  - 高风险（关机/重启/关 VPN/删文件）：永不自动，必须用户确认。
-  - 无证据（0）→ 不动。
-- 冷启动阶段建议一律只建议、不自动。
-- AI 每一层都可关闭、可降级，断网/无 key 也必须能用。
+- 低风险 ≥0.8、中风险 ≥0.9 才允许自动；高风险永不自动。
+- 默认只读；半自动/全自动需用户显式切换。
+- 后台自动关闭需要同时满足：设置允许 + 非只读 + 置信度 ≥0.9 + 不在保护名单 + 不在启动项。
+- 冷启动只建议不执行。
+- 关机/重启/跑脚本/关 VPN 永远二次确认。
 
 ## 9. 发布
 
-目标：任意 Windows 电脑双击即用，不要求预装 .NET。
-
 ```powershell
-dotnet publish src/Butler.Api -r win-x64 --self-contained -p:PublishSingleFile=true -o publish
+powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 ```
 
-## 10. 验收清单（Windows 侧做完的标准）
+默认参数：`win-x64`、self-contained、single-file、压缩、包含原生 SQLite 库。产物 `publish\Butler.exe`，双击即用。
 
-- [ ] 开机自启 + 托盘常驻。
-- [ ] 前台采集器稳定写入 `ForegroundApp` + `DurationMs`。
-- [ ] 游戏状态能触发 `/gaming`，本地模型卸载、显存让给游戏。
-- [ ] 悬浮窗能显示当前状态 / 显存 / VPN 状况，能聊天、能给建议、能按 90% 规则代为执行。
-- [ ] 资源清理按 90% 规则自动关 / 询问 / 不动。
-- [ ] VPN 能自动识别并切换节点 / 开关。
-- [ ] 空闲自动降能耗休眠，唤醒后询问状态。
+## 10. 验收清单
+
+- [x] 开机自启 + 托盘常驻。
+- [x] 前台采集器写入 `ForegroundApp` + `DurationMs`。
+- [x] 游戏识别触发游戏模式（`/gaming` + 本地模型卸载 + 高性能电源）。
+- [x] 悬浮窗显示状态 / 显存 / VPN，能聊天、给建议、高风险确认。
+- [x] 资源清理按 90% 规则自动关 / 询问 / 不动（自动关默认关闭）。
+- [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
+- [x] 空闲降能耗 + 回来询问状态。
+- [x] 内嵌本地 API 可用。
+- [x] 121 个测试通过。
+- [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
+- [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
+- [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。
+
+## 11. 验证命令
+
+```powershell
+dotnet build Butler.sln
+dotnet test Butler.sln
+
+# 无界面自检：启动 API/采集/指标循环，7 秒后写 selftest.log 退出
+dotnet run --project src/Butler.Windows -- --selftest
+
+# 启动界面后 8 秒自动退出（用于冒烟）
+dotnet run --project src/Butler.Windows -- --smoke
+```
+
+自检结果：`%APPDATA%\Butler\selftest.log`；运行日志：`%APPDATA%\Butler\logs\butler.log`。
+
+## 12. 后续可做
+
+1. 把状态目录/持久化收敛到核心层（当前状态目录在 Windows 端，内置 4 个示例状态）。
+2. 浏览器扩展：真实上报“网页加载失败”，替代 gstatic 探测。
+3. 锁屏/解锁 `SystemEvents.SessionSwitch` + 电源恢复事件。
+4. 安装包（MSIX/Inno Setup）+ 代码签名，减少 SmartScreen 提示。
+5. macOS / Linux 适配层（核心已平台无关）。

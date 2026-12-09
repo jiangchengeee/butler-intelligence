@@ -7,4 +7,12 @@ obj/
 .vscode/
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 *.log
+publish/
+publish-*/
+artifacts/
+test-tmp/
+ui.png
+screen.png

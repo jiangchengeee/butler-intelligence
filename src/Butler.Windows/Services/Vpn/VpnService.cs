@@ -1,0 +1,186 @@
+using Butler.Core.Abstractions;
+using Butler.Core.Network;
+using Butler.Core.Vpn;
+using Butler.Windows.Infrastructure;
+using Butler.Windows.Models;
+
+namespace Butler.Windows.Services.Vpn;
+
+public sealed record VpnStatus(
+    bool Detected,
+    string Name,
+    bool Enabled,
+    string? Node,
+    string? Mode,
+    string Message)
+{
+    public static readonly VpnStatus NotDetected =
+        new(false, "未检测到", false, null, null, "没有识别到 Clash / v2rayN");
+}
+
+/// <summary>VPN 门面：识别 → 状态 → 切节点 / 开关 / 网页失败自动调整。</summary>
+public sealed class VpnService : IDisposable
+{
+    private readonly Func<AppSettings> _settings;
+    private readonly VpnManager _manager;
+    private readonly IAppLog _log;
+    private IVpnController? _controller;
+    private DateTimeOffset _resolvedAt = DateTimeOffset.MinValue;
+
+    public VpnService(Func<AppSettings> settings, IAppLog log, params IVpnDetector[] detectors)
+    {
+        _settings = settings;
+        _log = log;
+        _manager = new VpnManager(detectors);
+    }
+
+    public VpnStatus Status { get; private set; } = VpnStatus.NotDetected;
+
+    public async Task<VpnStatus> RefreshAsync(bool force = false, CancellationToken ct = default)
+    {
+        var settings = _settings();
+        if (!settings.VpnAutoDetect)
+        {
+            Status = VpnStatus.NotDetected with { Message = "已在设置中关闭 VPN 自动识别" };
+            return Status;
+        }
+
+        if (_controller is null || force || DateTimeOffset.UtcNow - _resolvedAt > TimeSpan.FromMinutes(3))
+        {
+            var previous = _controller;
+            _controller = await _manager.ResolveAsync(ct);
+            _resolvedAt = DateTimeOffset.UtcNow;
+
+            if (!ReferenceEquals(previous, _controller) && previous is IDisposable disposable)
+                disposable.Dispose();
+        }
+
+        if (_controller is null)
+        {
+            Status = VpnStatus.NotDetected;
+            return Status;
+        }
+
+        if (_controller is ClashVpnController clash)
+        {
+            try
+            {
+                var status = await clash.GetStatusAsync(ct);
+                if (status is null)
+                {
+                    Status = new VpnStatus(true, "Clash", true, null, null, "已连接控制端口，但读不到节点组");
+                }
+                else
+                {
+                    var enabled = !string.Equals(status.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+                    Status = new VpnStatus(
+                        true, "Clash", enabled, status.Node, status.Mode,
+                        enabled ? $"节点：{status.Node ?? "未知"}（{status.Mode}）" : "直连模式");
+                }
+            }
+            catch (Exception ex)
+            {
+                _controller = null;
+                Status = VpnStatus.NotDetected with { Message = $"读取 Clash 状态失败：{ex.Message}" };
+            }
+
+            return Status;
+        }
+
+        var proxyEnabled = SystemProxyState.IsEnabled();
+        Status = new VpnStatus(
+            true, "v2rayN", proxyEnabled, null, null,
+            proxyEnabled ? "系统代理已开启" : "系统代理已关闭");
+        return Status;
+    }
+
+    public async Task<string> SetEnabledAsync(bool enabled, CancellationToken ct = default)
+    {
+        if (await EnsureControllerAsync(ct) is null)
+            return "没有识别到可控制的 VPN 客户端";
+
+        try
+        {
+            await _controller!.SetEnabledAsync(enabled, ct);
+            _log.Info($"VPN {(enabled ? "开启" : "关闭")}");
+            await RefreshAsync(force: true, ct);
+            return enabled ? "VPN 已开启" : "VPN 已关闭";
+        }
+        catch (Exception ex)
+        {
+            _log.Error("切换 VPN 失败", ex);
+            return $"切换 VPN 失败：{ex.Message}";
+        }
+    }
+
+    public async Task<string> SelectFastestAsync(CancellationToken ct = default)
+    {
+        if (await EnsureControllerAsync(ct) is not ClashVpnController clash)
+            return "当前 VPN 客户端不支持节点切换（仅 Clash 系）";
+
+        try
+        {
+            var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
+            await RefreshAsync(force: true, ct);
+            return node is null ? "没有测到可用节点" : $"已切换到最低延迟节点：{node}";
+        }
+        catch (Exception ex)
+        {
+            _log.Error("VPN 测速选节点失败", ex);
+            return $"选择节点失败：{ex.Message}";
+        }
+    }
+
+    public async Task<string?> AutoAdjustAsync(CancellationToken ct = default)
+    {
+        if (!_settings().VpnAutoAdjust)
+            return null;
+
+        if (await EnsureControllerAsync(ct) is null)
+            return "网页加载失败，但没有识别到可自动调整的 VPN";
+
+        try
+        {
+            var adjuster = new VpnAutoAdjuster(_controller!, _settings().VpnGroup);
+            var message = await adjuster.HandleAsync(WebStatus.Failed, ct);
+            await RefreshAsync(force: true, ct);
+            return message;
+        }
+        catch (Exception ex)
+        {
+            _log.Error("VPN 自动调整失败", ex);
+            return $"VPN 自动调整失败：{ex.Message}";
+        }
+    }
+
+    private async Task<IVpnController?> EnsureControllerAsync(CancellationToken ct)
+    {
+        if (_controller is null)
+            await RefreshAsync(force: true, ct);
+        return _controller;
+    }
+
+    public void Dispose()
+    {
+        if (_controller is IDisposable disposable)
+            disposable.Dispose();
+        _controller = null;
+    }
+}
+
+public static class SystemProxyState
+{
+    public static bool IsEnabled()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Internet Settings", writable: false);
+            return key?.GetValue("ProxyEnable") is int value && value != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+}

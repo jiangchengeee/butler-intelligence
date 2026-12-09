@@ -1,0 +1,108 @@
+using Butler.Core.Models;
+
+namespace Butler.Windows.Models;
+
+/// <summary>AI 权限模式：只读（默认）只给建议；半自动按置信度执行；全自动允许 AI 直接改序列。</summary>
+public enum AiPermissionMode
+{
+    ReadOnly,
+    SemiAuto,
+    FullAuto
+}
+
+public enum IdleBehavior
+{
+    PowerSaver,
+    PowerSaverAndMonitorOff,
+    Sleep
+}
+
+/// <summary>用户可持久化的状态定义（内置状态 + 用户/AI 添加的状态）。</summary>
+public sealed record StateDefinition(
+    string Id,
+    string Name,
+    string Description,
+    List<ButlerAction> Sequence);
+
+/// <summary>桌面端配置，保存在 %APPDATA%\Butler\settings.json。</summary>
+public sealed class AppSettings
+{
+    public bool ApiEnabled { get; set; } = true;
+    public int ApiPort { get; set; } = 5080;
+
+    public bool AlwaysOnTop { get; set; } = true;
+    public bool AutoStart { get; set; }
+    public bool StartMinimized { get; set; }
+
+    public AiPermissionMode Permission { get; set; } = AiPermissionMode.ReadOnly;
+
+    /// <summary>是否允许在 90% 以上置信度时真正关闭后台程序。默认关闭，先只建议。</summary>
+    public bool AllowAutoCloseBackgroundApps { get; set; }
+
+    public bool OllamaEnabled { get; set; } = true;
+    public string OllamaBaseUrl { get; set; } = "http://localhost:11434";
+    public string OllamaModel { get; set; } = "qwen2.5:3b";
+    public string OllamaKeepAlive { get; set; } = "5m";
+
+    /// <summary>可选；优先读环境变量 DEEPSEEK_API_KEY，避免把 key 写进配置文件。</summary>
+    public string DeepSeekApiKey { get; set; } = string.Empty;
+
+    public bool VpnAutoDetect { get; set; } = true;
+    public string VpnControllerUrl { get; set; } = "http://127.0.0.1:9090";
+    public string VpnSecret { get; set; } = string.Empty;
+    public string VpnGroup { get; set; } = "PROXY";
+    public bool VpnAutoAdjust { get; set; } = true;
+
+    public int IdleMinutes { get; set; } = 15;
+    public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.PowerSaverAndMonitorOff;
+
+    public int ForegroundPollSeconds { get; set; } = 5;
+    public int MetricsPollSeconds { get; set; } = 5;
+    public int SuggestionIntervalMinutes { get; set; } = 10;
+
+    public string CurrentStateId { get; set; } = "game";
+    public List<StateDefinition> CustomStates { get; set; } = new();
+
+    public List<string> GamingProcesses { get; set; } = new()
+    {
+        "cs2", "dota2", "valorant", "valorant-win64-shipping", "leagueclient", "league of legends",
+        "genshinimpact", "starrail", "zenlesszonezero", "eldenring", "sekiro", "armoredcore6",
+        "gta5", "rdr2", "cyberpunk2077", "witcher3", "bg3", "baldursgate3", "hogwartslegacy",
+        "forzahorizon5", "fh5", "r5apex", "destiny2", "warframe", "worldofwarcraft", "wow",
+        "ffxiv_dx11", "ffxiv", "minecraft", "javaw", "terraria", "stardew valley", "hollow_knight",
+        "blackmythwukong", "wutheringwaves", "palworld", "helldivers2", "overwatch", "cod",
+        "rainbowsix", "r6", "pubg", "apex", "thefinals", "marvelrivals"
+    };
+
+    public static IReadOnlyList<StateDefinition> BuiltInStates { get; } = new[]
+    {
+        new StateDefinition(
+            "game", "游戏", "高性能电源、关闭通知、释放显存",
+            new List<ButlerAction>
+            {
+                new("set_system", "power_plan=high_performance"),
+                new("set_system", "notifications=off")
+            }),
+        new StateDefinition(
+            "study", "学习", "关闭通知、均衡电源，减少打扰",
+            new List<ButlerAction>
+            {
+                new("set_system", "notifications=off"),
+                new("set_system", "power_plan=balanced")
+            }),
+        new StateDefinition(
+            "work", "工作", "恢复通知、均衡电源",
+            new List<ButlerAction>
+            {
+                new("set_system", "notifications=on"),
+                new("set_system", "power_plan=balanced")
+            }),
+        new StateDefinition(
+            "rest", "休息", "省电模式、关闭通知",
+            new List<ButlerAction>
+            {
+                new("set_system", "power_plan=power_saver"),
+                new("set_system", "notifications=off")
+            })
+    };
+}

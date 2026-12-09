@@ -6,66 +6,129 @@
 
 ## 现在能干什么
 
-目前完成的是**核心大脑 + 本地后端**（Windows 图形界面还在做）：
+**核心大脑**（跨平台 .NET 8）：
 
-- 行为记录：把每次操作存进 SQLite
+- 行为记录：每次操作 / 前台程序 + 时长存进 SQLite
 - 行为挖掘：按时段 + 前台程序 + 工作日/周末，聚类出「候选状态」
 - 序列挖掘：从行为里挖出「典型操作序列」
 - 会话切分：把连续操作按空闲间隔切成一段段会话
-- 下一步预测：n-gram 猜你接下来会干嘛
+- 下一步预测：n-gram 猜你接下来要干嘛
 - 意图识别：说一句「我想打游戏」就映射到状态
 - 候选状态命名：用 LLM 给自动挖出来的状态起名字
 - LLM 可插拔：本地 Ollama 优先 → DeepSeek 兜底 → 规则兜底
-- 资源优化：置信度 90% 自动清理后台、否则先问你
+- 资源优化：置信度 90% 自动清理后台、否则先问
+
+**Windows 桌面层**（`src/Butler.Windows`）：
+
+- WPF 悬浮窗：当前状态、显存/内存/CPU、VPN、建议卡片、聊天输入
+- 托盘常驻 + 开机自启（HKCU，无需管理员）
+- 前台窗口采集器：进程名、窗口标题、持续时长，5 分钟自动落一段
+- 空闲检测：超过阈值切省电电源计划 / 关显示器；回来后询问进入什么状态
+- 系统动作：开网页、启动/关闭程序、跑 PowerShell、改电源计划/通知/音量/主题、清缓存、关机/重启/锁屏/睡眠
+- 游戏识别：切高性能电源、卸载本地模型、让出显存
+- 资源清理：结合行为记录判断「长期没用过」，按 90% 规则自动关 / 询问 / 不动
+- VPN：识别 FlClash / Clash Verge / v2rayN，Clash 系支持列节点、测速切节点、开关；网页连续失败自动调整
+- 主动建议：开机自启项、长期挂着的后台程序、学习时通知没关
+- 学习助手：刷题卡住提示、视频看完自测题
+- 内嵌本地 API：桌面端和 HTTP API 共享同一个 SQLite / LLM
 
 ## 快速开始
+
+### 方式一：直接跑源码
 
 需要 .NET 8 SDK。
 
 ```bash
-# 跑本地后端
+dotnet run --project src/Butler.Windows
+```
+
+### 方式二：发布成双击即用的 exe
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
+```
+
+产物在 `publish\Butler.exe`，自包含单文件，目标机器不需要预装 .NET。双击运行即可；首次启动会在 `%APPDATA%\Butler` 创建设置、日志和行为库。
+
+更详细的操作见 [docs/使用说明.md](docs/使用说明.md)。
+
+### 方式三：只跑本地后端
+
+```bash
 dotnet run --project src/Butler.Api --urls http://localhost:5000
-```
-
-然后玩几个接口：
-
-```bash
 curl http://localhost:5000/health
-
-curl -X POST http://localhost:5000/events \
-  -H "Content-Type: application/json" \
-  -d '{"timestamp":"2026-12-09T19:30:00Z","stateId":"game","actionType":"launch_app","payload":"Steam","foregroundApp":"Steam","durationMs":1000}'
-
-curl http://localhost:5000/mine
 ```
 
-或者跑一个控制台演示：
+## 使用要点
+
+- **默认只读**：只记录、只建议，不自动执行。设置里可切「半自动 / 全自动」。
+- **高风险永不自动**：关机 / 重启 / 跑脚本 / 关 VPN 必须二次确认。
+- **自动关后台默认关闭**：打开后也只有置信度 ≥ 90%、且不在游戏平台/通讯/网盘等保护名单里的程序才会被关。
+- 关闭悬浮窗只是收到托盘；真正退出请右键托盘「退出 Butler」。
+- 数据都在本地：`%APPDATA%\Butler\butler.db`；日志 `%APPDATA%\Butler\logs\butler.log`。
+
+## API
+
+桌面端运行时，`http://127.0.0.1:5080`（端口可在设置里改）提供同一套 API：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/health` | 健康检查 + 游戏状态 + 事件数 |
+| POST | `/events` | 写一条行为事件（JSON 为 `BehaviorEvent`） |
+| GET | `/events` | 读全部事件 |
+| GET | `/mine` | 挖掘候选状态 |
+| GET | `/sessions?minutes=30` | 按空闲间隔切会话 |
+| POST | `/predict` | 预测下一步（body: `{recent:[...]}`） |
+| POST | `/intent` | 意图识别（body: `{input, states:[...]}`） |
+| POST | `/name` | 给候选状态起名（body: `CandidateState`） |
+| POST | `/gaming` | 切游戏模式（body: `{gaming:true/false}`） |
+
+## 配置
+
+`%APPDATA%\Butler\settings.json` 首次启动自动生成，常用项：
+
+- `Permission`：`ReadOnly` / `SemiAuto` / `FullAuto`
+- `AllowAutoCloseBackgroundApps`：是否允许按 90% 规则自动关后台
+- `Ollama`：本地模型地址/模型名；DeepSeek key 建议放环境变量 `DEEPSEEK_API_KEY`
+- `VpnControllerUrl` / `VpnSecret` / `VpnGroup`：Clash 外部控制地址与密钥
+- `IdleMinutes` / `IdleBehavior`：空闲阈值与动作（省电 / 关屏 / 睡眠）
+- `GamingProcesses`：追加自己的游戏进程名
+
+## 测试
 
 ```bash
-dotnet run --project src/Butler.Cli
+dotnet build Butler.sln
+dotnet test Butler.sln
 ```
 
-## 当前进度
-
-- ✅ 核心引擎（状态机、执行、行为记录、SQLite）
-- ✅ 行为挖掘 + 预测 + 意图识别 + LLM 路由
-- ⬜ Windows 图形界面（悬浮窗、托盘）
-- ⬜ Windows 系统适配层（开程序、调设置、关通知等）
-- ⬜ 前台采集器（采集你正在用什么程序）
-
-Windows 部分要做什么，见 [docs/WINDOWS_HANDOFF.md](docs/WINDOWS_HANDOFF.md)。
+当前：121 个测试（核心 40 + Windows 81）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
 
 ## 架构
 
 ```
-WPF 悬浮窗（待做）
-        ↓
-本地后端 ASP.NET Core（/events /mine /predict /intent /name /gaming）
-        ↓
-SQLite 行为存储 + 挖掘 / 预测 / LLM 服务
+┌─────────────────────────────┐
+│ WPF 悬浮窗 / 托盘（Butler.Windows） │
+│  采集 · 空闲 · 资源 · VPN · 学习    │
+└──────────────┬──────────────┘
+               │ 进程内直接调用 + 本地 HTTP API
+┌──────────────▼──────────────┐
+│ Butler.Server（Kestrel，仅回环）     │
+│  /events /mine /predict /intent ... │
+└──────────────┬──────────────┘
+               │
+┌──────────────▼──────────────┐
+│ Butler.Core（状态机 / 挖掘 / 预测 / LLM）│
+│ SQLite 行为库 + n-gram + 规则兜底        │
+└─────────────────────────────┘
 ```
 
-详细设计见 [策划书.md](策划书.md)。
+- `src/Butler.Windows`：WinExe，`net8.0-windows`，WPF + WinForms 托盘。
+- `src/Butler.Server`：端点定义，供 API 和桌面端内嵌服务共用。
+- `src/Butler.Core`：平台无关核心。
+- `src/Butler.Api`：控制台后端（调试/单独部署）。
+- `tests/`：xUnit。
+
+Windows 侧实现细节和验收清单见 [docs/WINDOWS_HANDOFF.md](docs/WINDOWS_HANDOFF.md)，完整设计见 [策划书.md](策划书.md)。
 
 ## 为什么做
 

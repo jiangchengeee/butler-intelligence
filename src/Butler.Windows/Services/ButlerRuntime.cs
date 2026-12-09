@@ -1,0 +1,961 @@
+using System.Text.Json;
+using Butler.Core.Mining;
+using Butler.Core.Models;
+using Butler.Core.Policy;
+using Butler.Core.Predictors;
+using Butler.Core.Services;
+using Butler.Server;
+using Butler.Windows.Infrastructure;
+using Butler.Windows.Models;
+using Butler.Windows.Services.Vpn;
+using Microsoft.AspNetCore.Builder;
+
+namespace Butler.Windows.Services;
+
+public sealed record ChatReply(string Text, ButlerSuggestion? Suggestion = null);
+
+/// <summary>
+/// 桌面端大脑：把采集、空闲、资源、VPN、学习、建议串起来，
+/// 并在进程内启动本地 HTTP API（与桌面端共享同一个 SQLite / LLM）。
+/// </summary>
+public sealed class ButlerRuntime : IAsyncDisposable
+{
+    private readonly AppSettings _settings;
+    private readonly SettingsStore _settingsStore;
+    private readonly IAppLog _log;
+    private readonly ButlerServices _services;
+
+    private readonly StateCatalog _catalog;
+    private readonly WindowsProcessInventory _processes;
+    private readonly AutostartManager _autostart;
+    private readonly WindowsSystemAdapter _adapter;
+    private readonly IForegroundWindowSource _foregroundSource;
+    private readonly WindowSegmentTracker _segments;
+    private readonly GamingDetector _gamingDetector;
+    private readonly WindowsIdleDetector _idleDetector;
+    private readonly IdleWatcher _idleWatcher;
+    private readonly PowerPlanController _powerPlans;
+    private readonly WindowsResourceMonitor _resourceMonitor;
+    private readonly ResourceReclaimer _reclaimer;
+    private readonly ProactiveSuggestionService _proactive;
+    private readonly LearningAssistant _learning;
+    private readonly VpnService _vpn;
+    private readonly WebStatusMonitor _webMonitor;
+
+    private readonly object _settingsGate = new();
+    private CancellationTokenSource? _cts;
+    private WebApplication? _apiApp;
+    private List<Task> _loops = new();
+    private bool _started;
+    private bool _stopping;
+
+    private string _lastForeground = string.Empty;
+    private string _lastTitle = string.Empty;
+    private DateTimeOffset _lastPredictionAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastMineAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastSuggestionAt = DateTimeOffset.MinValue;
+    private string? _lastSuggestionTitle;
+    private string? _previousPowerPlan;
+    private TimeSpan _lastIdleDuration;
+    private bool _gaming;
+
+    public ButlerRuntime(
+        AppSettings settings,
+        SettingsStore settingsStore,
+        IAppLog log,
+        ButlerServices services)
+    {
+        _settings = settings;
+        _settingsStore = settingsStore;
+        _log = log;
+        _services = services;
+        _catalog = new StateCatalog(settings, settingsStore);
+
+        _processes = new WindowsProcessInventory();
+        _autostart = new AutostartManager(log);
+        _adapter = new WindowsSystemAdapter(log, _autostart);
+        _adapter.ActionExecuted += (plan, message) =>
+            _log.Info($"系统动作 {plan.Kind}({plan.Target})：{message}");
+
+        _foregroundSource = new Win32ForegroundWindowSource();
+        _segments = new WindowSegmentTracker(TimeSpan.FromMinutes(5));
+        _gamingDetector = new GamingDetector(settings.GamingProcesses);
+        _idleDetector = new WindowsIdleDetector();
+        _idleWatcher = new IdleWatcher(TimeSpan.FromMinutes(Math.Max(1, settings.IdleMinutes)));
+        _idleWatcher.IdleEntered += OnIdleEntered;
+        _idleWatcher.Resumed += OnResumed;
+
+        _powerPlans = new PowerPlanController();
+        _resourceMonitor = new WindowsResourceMonitor(log);
+        _reclaimer = new ResourceReclaimer(_processes, services.Store, () => Settings, log, _adapter);
+        _proactive = new ProactiveSuggestionService(_autostart, _processes);
+        _learning = new LearningAssistant(services.Llm);
+
+        _vpn = new VpnService(
+            () => Settings,
+            log,
+            new ConfiguredVpnDetector(() => Settings, log),
+            new ClashVpnDetector(_processes, settings.VpnSecret, settings.VpnGroup, log),
+            new V2rayNVpnDetector(_processes));
+        _webMonitor = new WebStatusMonitor(new HttpWebStatusProbe(), _vpn, () => Settings, log);
+        _webMonitor.Notified += message => Notify(message);
+    }
+
+    public AppSettings Settings => _settings;
+    public IReadOnlyList<StateDefinition> States => _catalog.States;
+    public StateDefinition CurrentState => _catalog.Current;
+    public SystemSnapshot? Snapshot { get; private set; }
+    public VpnStatus VpnStatus => _vpn.Status;
+    public bool IsGaming => _gaming;
+    public string ApiUrl { get; private set; } = string.Empty;
+    public string LastPrediction { get; private set; } = "还在学习你的使用习惯…";
+    public string ForegroundApp => _lastForeground;
+    public string ForegroundTitle => _lastTitle;
+
+    public event Action<SystemSnapshot>? SnapshotUpdated;
+    public event Action<StateDefinition>? StateChanged;
+    public event Action<ButlerSuggestion>? SuggestionRaised;
+    public event Action<ChatMessage>? ChatMessageAdded;
+    public event Action<VpnStatus>? VpnStatusUpdated;
+    public event Action? StatePickerRequested;
+
+    public async Task StartAsync()
+    {
+        if (_started)
+            return;
+
+        _started = true;
+        _cts = new CancellationTokenSource();
+
+        if (Settings.ApiEnabled)
+            await StartApiAsync();
+
+        var ct = _cts.Token;
+        _lastSuggestionAt = DateTimeOffset.Now;
+        _loops = new List<Task>
+        {
+            Task.Run(() => RunLoopAsync("foreground",
+                TimeSpan.FromSeconds(Math.Max(2, Settings.ForegroundPollSeconds)), ForegroundTickAsync, ct), ct),
+            Task.Run(() => RunLoopAsync("metrics",
+                TimeSpan.FromSeconds(Math.Max(2, Settings.MetricsPollSeconds)), MetricsTickAsync, ct), ct),
+            Task.Run(() => RunLoopAsync("idle", TimeSpan.FromSeconds(15), IdleTickAsync, ct), ct),
+            Task.Run(() => RunLoopAsync("suggestions",
+                TimeSpan.FromMinutes(Math.Max(1, Settings.SuggestionIntervalMinutes)), SuggestionTickAsync, ct), ct),
+            Task.Run(() => RunLoopAsync("vpn", TimeSpan.FromSeconds(60), VpnTickAsync, ct), ct)
+        };
+
+        AddChat("系统", "Butler 已启动，正在后台学习你的使用习惯。默认只读模式，不会擅自执行动作。");
+        StateChanged?.Invoke(CurrentState);
+
+        // 首次建议不必等满一个轮询周期。
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(50), ct);
+                await SuggestionTickAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"首次建议生成失败：{ex.Message}");
+            }
+        }, ct);
+    }
+
+    public async Task StopAsync()
+    {
+        if (!_started || _stopping)
+            return;
+
+        _stopping = true;
+        try
+        {
+            if (_cts is not null)
+                _cts.Cancel();
+
+            try
+            {
+                var all = Task.WhenAll(_loops);
+                await all.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch
+            {
+                // 停止时循环被取消是正常的。
+            }
+
+            try
+            {
+                var segment = _segments.Flush(DateTimeOffset.Now);
+                if (segment is not null)
+                    AppendForeground(segment);
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"退出时写入前台记录失败：{ex.Message}");
+            }
+
+            if (_apiApp is not null)
+            {
+                try
+                {
+                    using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await _apiApp.StopAsync(stopCts.Token);
+                }
+                catch
+                {
+                    // 停止超时不影响退出。
+                }
+
+                await _apiApp.DisposeAsync();
+                _apiApp = null;
+            }
+
+            _vpn.Dispose();
+            _log.Info("Butler 已停止。");
+        }
+        finally
+        {
+            _started = false;
+            _cts?.Dispose();
+            _cts = null;
+        }
+    }
+
+    public async Task<ChatReply> AskAsync(string input, CancellationToken ct = default)
+    {
+        var text = (input ?? string.Empty).Trim();
+        if (text.Length == 0)
+            return new ChatReply("说点什么吧，比如「我想打游戏」。");
+
+        if (text.StartsWith("打开", StringComparison.Ordinal))
+            return OpenCommand(text[2..].Trim());
+
+        if (text.Contains("关机", StringComparison.Ordinal))
+            return ConfirmAction("关机", new ButlerAction("shutdown", "shutdown"));
+
+        if (text.Contains("重启", StringComparison.Ordinal))
+            return ConfirmAction("重启", new ButlerAction("shutdown", "restart"));
+
+        if (text.Contains("锁屏", StringComparison.Ordinal))
+            return ConfirmAction("锁屏", new ButlerAction("shutdown", "lock"));
+
+        if (text.Contains("清理", StringComparison.Ordinal) || text.Contains("缓存", StringComparison.Ordinal))
+            return ConfirmAction("清理缓存", new ButlerAction("clean_cache", "all"));
+
+        if (text.Contains("节点", StringComparison.Ordinal))
+            return new ChatReply($"VPN 状态：{_vpn.Status.Message}。你可以在托盘菜单里让我测速并切换最低延迟节点。");
+
+        if (text.Contains("VPN", StringComparison.OrdinalIgnoreCase))
+            return new ChatReply($"VPN 状态：{_vpn.Status.Message}");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+
+        try
+        {
+            var states = _catalog.States.Select(_catalog.ToCore).ToList();
+            var intent = await new IntentService(_services.Llm).ResolveAsync(text, states, timeout.Token);
+            if (intent is not null)
+            {
+                var state = _catalog.States.FirstOrDefault(s => s.Id == intent.StateId);
+                if (state is null)
+                    return new ChatReply("我识别到了状态，但找不到它的定义。");
+
+                if (state.Id == CurrentState.Id)
+                    return new ChatReply($"你已经在「{state.Name}」状态了。");
+
+                return new ChatReply(
+                    $"听起来你想进入「{state.Name}」。点下面的按钮确认切换。",
+                    new ButlerSuggestion(
+                        ButlerSuggestionKind.SwitchState,
+                        $"切换到「{state.Name}」",
+                        state.Description,
+                        null,
+                        0.9,
+                        RiskLevel.Low,
+                        state.Id));
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"意图识别失败：{ex.Message}");
+        }
+
+        var reply = await TryChatAsync(text, timeout.Token);
+        if (!string.IsNullOrWhiteSpace(reply))
+            return new ChatReply(reply);
+
+        return new ChatReply(
+            "我还没完全听懂。你可以说「我想学习」「打开 B 站」「清理缓存」，" +
+            "或者直接说「关机」——不过关机需要你二次确认。");
+    }
+
+    public async Task<bool> ExecuteSuggestionAsync(
+        ButlerSuggestion suggestion,
+        bool confirmed = false)
+    {
+        switch (suggestion.Kind)
+        {
+            case ButlerSuggestionKind.SwitchState when suggestion.Payload is not null:
+                return await SwitchStateAsync(suggestion.Payload, confirmed);
+
+            case ButlerSuggestionKind.AddState when suggestion.Payload is not null:
+                return AddSuggestedState(suggestion.Payload);
+
+            case ButlerSuggestionKind.LearningHint:
+                var hint = await _learning.GenerateHintAsync(suggestion.Payload ?? _lastTitle);
+                AddChat("Butler", hint);
+                return true;
+
+            case ButlerSuggestionKind.LearningQuiz:
+                var quiz = await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle);
+                AddChat("Butler", FormatQuiz(quiz));
+                return true;
+
+            case ButlerSuggestionKind.Resume:
+                StatePickerRequested?.Invoke();
+                return true;
+
+            default:
+                if (suggestion.Action is null)
+                    return false;
+                return await ExecuteActionAsync(suggestion.Action, confirmed);
+        }
+    }
+
+    public async Task<bool> ExecuteActionAsync(ButlerAction action, bool confirmed = false)
+    {
+        var plan = SystemActionPlanner.Plan(action);
+        if (plan.Risk == RiskLevel.High && !confirmed)
+        {
+            AddChat("系统", $"「{action.Type}」是高危动作，需要你确认后才能执行。");
+            return false;
+        }
+
+        var ok = _adapter.TryExecute(action, out var message);
+        AddChat("系统", message);
+
+        if (ok)
+        {
+            _services.Store.Append(new BehaviorEvent(
+                DateTimeOffset.Now, CurrentState.Id, action.Type, action.Payload,
+                string.IsNullOrWhiteSpace(_lastForeground) ? null : _lastForeground, 0));
+        }
+
+        await Task.CompletedTask;
+        return ok;
+    }
+
+    public async Task<bool> SwitchStateAsync(string stateId, bool confirmed = false)
+    {
+        StateDefinition state;
+        try
+        {
+            state = _catalog.SwitchTo(stateId);
+        }
+        catch (Exception ex)
+        {
+            AddChat("系统", ex.Message);
+            return false;
+        }
+
+        var executed = 0;
+        var skipped = 0;
+        foreach (var action in state.Sequence)
+        {
+            var plan = SystemActionPlanner.Plan(action);
+            if (plan.Risk == RiskLevel.High && !confirmed)
+            {
+                skipped++;
+                continue;
+            }
+
+            if (_adapter.TryExecute(action, out var message))
+                executed++;
+            else
+                _log.Warn($"状态 {state.Id} 的动作 {action.Type} 未成功：{message}");
+
+            _services.Store.Append(new BehaviorEvent(
+                DateTimeOffset.Now, state.Id, action.Type, action.Payload,
+                string.IsNullOrWhiteSpace(_lastForeground) ? null : _lastForeground, 0));
+        }
+
+        if (state.Id == "game")
+            _services.Llm.IsGaming = true;
+        else if (!_gaming)
+            _services.Llm.IsGaming = false;
+
+        var text = $"已切换到「{state.Name}」，执行 {executed} 个动作"
+                   + (skipped > 0 ? $"，跳过 {skipped} 个高风险动作（需要单独确认）。" : "。");
+        AddChat("Butler", text);
+        StateChanged?.Invoke(state);
+
+        await Task.CompletedTask;
+        return true;
+    }
+
+    public bool AddSuggestedState(string name)
+    {
+        var trimmed = (name ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            return false;
+
+        if (_catalog.States.Any(s => string.Equals(s.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        var state = new StateDefinition(
+            StateCatalog.NewCustomId(),
+            trimmed,
+            "由行为挖掘发现的候选状态（用户确认添加），可在后续版本继续补充操作序列。",
+            new List<ButlerAction>());
+
+        if (!_catalog.AddCustom(state))
+            return false;
+
+        AddChat("Butler", $"已添加状态「{trimmed}」。它现在还没有操作序列，后续可以补上。");
+        return true;
+    }
+
+    public async Task<string> SelectFastestVpnNodeAsync()
+    {
+        var message = await _vpn.SelectFastestAsync();
+        AddChat("系统", message);
+        return message;
+    }
+
+    public async Task<string> SetVpnEnabledAsync(bool enabled)
+    {
+        var message = await _vpn.SetEnabledAsync(enabled);
+        AddChat("系统", message);
+        return message;
+    }
+
+    public bool SetAutostart(bool enabled)
+    {
+        var ok = _autostart.SetEnabled(enabled);
+        if (!ok)
+            return false;
+
+        lock (_settingsGate)
+        {
+            Settings.AutoStart = enabled;
+            SaveSettings();
+        }
+
+        return true;
+    }
+
+    public void UpdateSettings(Action<AppSettings> update)
+    {
+        lock (_settingsGate)
+        {
+            update(Settings);
+            SaveSettings();
+        }
+    }
+
+    public void SaveSettings()
+    {
+        lock (_settingsGate)
+        {
+            _settingsStore.Save(Settings);
+        }
+    }
+
+    public void Notify(string message) => AddChat("Butler", message);
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+        _services.Dispose();
+    }
+
+    private async Task StartApiAsync()
+    {
+        var startPort = Math.Clamp(Settings.ApiPort, 1024, 65535);
+        for (var port = startPort; port < Math.Min(startPort + 10, 65535); port++)
+        {
+            WebApplication? app = null;
+            try
+            {
+                app = ButlerApiHost.Create(_services, $"http://127.0.0.1:{port}");
+                await app.StartAsync();
+                _apiApp = app;
+                ApiUrl = $"http://127.0.0.1:{port}";
+                _log.Info($"本地 API 已启动：{ApiUrl}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"端口 {port} 启动 API 失败：{ex.Message}");
+                if (app is not null)
+                {
+                    try { await app.DisposeAsync(); } catch { }
+                }
+            }
+        }
+
+        _log.Error("本地 API 启动失败：连续端口都被占用。");
+    }
+
+    private async Task RunLoopAsync(
+        string name,
+        TimeSpan interval,
+        Func<CancellationToken, Task> body,
+        CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(interval);
+        while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+        {
+            try
+            {
+                await body(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.Error($"后台循环 {name} 出错", ex);
+            }
+        }
+    }
+
+    private async Task ForegroundTickAsync(CancellationToken ct)
+    {
+        var info = _foregroundSource.GetForeground();
+        var now = DateTimeOffset.Now;
+
+        var segment = _segments.Tick(now, info);
+        if (segment is not null)
+            AppendForeground(segment);
+
+        UpdateForeground(info, now);
+
+        var idle = _idleDetector.GetIdleDuration();
+        foreach (var learningEvent in _learning.Observe(now, info, idle))
+            HandleLearningEvent(learningEvent);
+
+        await Task.CompletedTask;
+    }
+
+    private async Task MetricsTickAsync(CancellationToken ct)
+    {
+        Snapshot = _resourceMonitor.Sample();
+        SnapshotUpdated?.Invoke(Snapshot);
+
+        var vpn = _vpn.Status;
+        VpnStatusUpdated?.Invoke(vpn);
+
+        await Task.CompletedTask;
+    }
+
+    private async Task IdleTickAsync(CancellationToken ct)
+    {
+        _idleWatcher.Tick(_idleDetector.GetIdleDuration());
+        await Task.CompletedTask;
+    }
+
+    private async Task SuggestionTickAsync(CancellationToken ct)
+    {
+        // 启动后先给用户 45 秒安静时间。
+        if (DateTimeOffset.Now - _lastSuggestionAt < TimeSpan.FromSeconds(45))
+            return;
+
+        var now = DateTimeOffset.Now;
+        var events = _services.Store.GetAll();
+
+        var proactive = _proactive.Generate(events, now, CurrentState.Name).FirstOrDefault();
+        if (proactive is not null)
+        {
+            RaiseSuggestion(proactive);
+            return;
+        }
+
+        var startupNames = _autostart.GetStartupItems()
+            .Select(i => AutostartManager.ExtractExecutableName(i.Command))
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Cast<string>()
+            .ToArray();
+
+        var resource = _reclaimer.Scan(now, _lastForeground, startupNames).FirstOrDefault();
+        if (resource is not null)
+        {
+            RaiseSuggestion(resource);
+            return;
+        }
+
+        if (now - _lastMineAt >= TimeSpan.FromMinutes(30))
+            MineCandidate(events, now);
+
+        await Task.CompletedTask;
+    }
+
+    private async Task VpnTickAsync(CancellationToken ct)
+    {
+        var status = await _vpn.RefreshAsync(force: false, ct);
+        VpnStatusUpdated?.Invoke(status);
+
+        if (status.Detected && Settings.VpnAutoAdjust)
+            await _webMonitor.CheckAsync(ct);
+    }
+
+    private void UpdateForeground(ForegroundInfo info, DateTimeOffset now)
+    {
+        var name = ForegroundAppClassifier.Normalize(info.ProcessName);
+        var changed = !string.Equals(name, _lastForeground, StringComparison.OrdinalIgnoreCase);
+
+        if (changed)
+        {
+            _lastForeground = name;
+            _lastTitle = info.WindowTitle;
+            _ = Task.Run(() => RaisePredictionIfPossible(now));
+        }
+        else if (!string.IsNullOrWhiteSpace(info.WindowTitle))
+        {
+            _lastTitle = info.WindowTitle;
+        }
+
+        var gaming = _gamingDetector.IsGaming(info.ProcessName, info.WindowTitle);
+        if (gaming != _gaming)
+            SetGaming(gaming, info);
+    }
+
+    private void AppendForeground(WindowSegment segment)
+    {
+        if (segment.Duration < TimeSpan.FromSeconds(1))
+            return;
+
+        var title = segment.Info.WindowTitle;
+        if (title.Length > 200)
+            title = title[..200];
+
+        _services.Store.Append(new BehaviorEvent(
+            segment.End,
+            CurrentState.Id,
+            "foreground",
+            title,
+            ForegroundAppClassifier.Normalize(segment.Info.ProcessName),
+            (long)segment.Duration.TotalMilliseconds));
+    }
+
+    private void SetGaming(bool gaming, ForegroundInfo info)
+    {
+        _gaming = gaming;
+        _services.Llm.IsGaming = gaming;
+
+        if (gaming)
+        {
+            _services.Store.Append(new BehaviorEvent(
+                DateTimeOffset.Now, CurrentState.Id, "gaming", info.WindowTitle,
+                ForegroundAppClassifier.Normalize(info.ProcessName), 0));
+
+            _adapter.TryExecute(
+                new ButlerAction("set_system", "power_plan=high_performance"), out _);
+
+            AddChat("系统", $"检测到游戏「{info.WindowTitle}」：已切高性能电源、卸载本地模型，把显存让给游戏。");
+            _log.Info($"进入游戏状态：{info.ProcessName} / {info.WindowTitle}");
+        }
+        else
+        {
+            AddChat("系统", "游戏结束，恢复本地模型优先。");
+            _log.Info("离开游戏状态。");
+        }
+    }
+
+    private void RaisePredictionIfPossible(DateTimeOffset now)
+    {
+        if (now - _lastPredictionAt < TimeSpan.FromMinutes(2))
+            return;
+
+        try
+        {
+            var events = _services.Store.GetAll();
+            var symbols = events
+                .Where(e => e.ActionType is not ("foreground" or "idle" or "gaming"))
+                .Select(e => e.ActionType)
+                .ToList();
+
+            if (symbols.Count < 6)
+                return;
+
+            var predictor = new NGramPredictor(2);
+            predictor.Train(symbols);
+            var prediction = predictor.Predict(symbols.TakeLast(8).ToList());
+            if (prediction is null || prediction.Probability < 0.5)
+                return;
+
+            _lastPredictionAt = now;
+            var label = ActionLabel(prediction.Next);
+            LastPrediction = $"{label}（{prediction.Probability:P0}）";
+
+            var last = events.LastOrDefault(e => e.ActionType == prediction.Next);
+            var action = last is null ? null : new ButlerAction(last.ActionType, last.Payload);
+            var risk = action is null
+                ? RiskLevel.Medium
+                : SystemActionPlanner.Plan(action).Risk;
+
+            RaiseSuggestion(new ButlerSuggestion(
+                ButlerSuggestionKind.Prediction,
+                $"猜你想{label}",
+                $"根据你最近的操作，有 {prediction.Probability:P0} 的概率下一步是这个。",
+                action,
+                prediction.Probability,
+                risk));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"预测失败：{ex.Message}");
+        }
+    }
+
+    private void MineCandidate(IReadOnlyList<BehaviorEvent> events, DateTimeOffset now)
+    {
+        _lastMineAt = now;
+        try
+        {
+            var candidates = new BehaviorMiner(minEvents: 3, minConfidence: 0.6).Mine(events);
+            var existing = _catalog.States
+                .Select(s => s.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var candidate = candidates
+                .Where(c => c.Confidence >= 0.6 && !existing.Contains(c.Name))
+                .OrderByDescending(c => c.Confidence)
+                .FirstOrDefault();
+
+            if (candidate is null)
+                return;
+
+            RaiseSuggestion(new ButlerSuggestion(
+                ButlerSuggestionKind.AddState,
+                $"发现新状态：「{candidate.Name}」",
+                $"{candidate.DayKind} {candidate.TimeSlot} 经常使用 {candidate.ForegroundApp}，"
+                + $"高频动作 {ActionLabel(candidate.TopAction)}，置信度 {candidate.Confidence:P0}。要添加吗？",
+                null,
+                candidate.Confidence,
+                RiskLevel.Low,
+                candidate.Name));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"挖掘候选状态失败：{ex.Message}");
+        }
+    }
+
+    private void HandleLearningEvent(LearningEvent learningEvent)
+    {
+        switch (learningEvent.Kind)
+        {
+            case LearningEventKind.Stuck:
+                RaiseSuggestion(new ButlerSuggestion(
+                    ButlerSuggestionKind.LearningHint,
+                    "卡住了？要一个提示吗",
+                    $"你在「{Trim(learningEvent.WindowTitle)}」上已经有一会儿没操作了。",
+                    null,
+                    0.7,
+                    RiskLevel.Low,
+                    learningEvent.WindowTitle));
+                break;
+
+            case LearningEventKind.VideoFinished:
+                RaiseSuggestion(new ButlerSuggestion(
+                    ButlerSuggestionKind.LearningQuiz,
+                    "看完视频，来道自测题？",
+                    $"检验一下刚才「{Trim(learningEvent.WindowTitle)}」学到的内容。",
+                    null,
+                    0.65,
+                    RiskLevel.Low,
+                    learningEvent.WindowTitle));
+                break;
+        }
+    }
+
+    private void OnIdleEntered(TimeSpan idle)
+    {
+        _lastIdleDuration = idle;
+        _previousPowerPlan = _powerPlans.GetActiveGuid();
+
+        var now = DateTimeOffset.Now;
+        // 空闲时间不应算进前台程序的停留时长，段结束点回退到最后一次输入。
+        var segment = _segments.Flush(now - idle);
+        if (segment is not null)
+            AppendForeground(segment);
+        _segments.Reset();
+
+        _services.Store.Append(new BehaviorEvent(
+            now, CurrentState.Id, "idle", string.Empty, null, (long)idle.TotalMilliseconds));
+
+        switch (Settings.IdleBehavior)
+        {
+            case IdleBehavior.PowerSaver:
+                _powerPlans.SetGuid(PowerPlans.PowerSaverGuid);
+                break;
+
+            case IdleBehavior.PowerSaverAndMonitorOff:
+                _powerPlans.SetGuid(PowerPlans.PowerSaverGuid);
+                WindowsSystemAdapter.TurnOffMonitor();
+                break;
+
+            case IdleBehavior.Sleep:
+                _adapter.TryExecute(new ButlerAction("shutdown", "sleep"), out _);
+                break;
+        }
+
+        AddChat("系统", $"已空闲 {idle.TotalMinutes:F0} 分钟，切换到省电模式。");
+        _log.Info($"用户空闲 {idle.TotalMinutes:F0} 分钟，已降低能耗。");
+    }
+
+    private void OnResumed(TimeSpan idle)
+    {
+        if (_previousPowerPlan is not null)
+            _powerPlans.SetGuid(_previousPowerPlan);
+
+        _segments.Reset();
+        StatePickerRequested?.Invoke();
+
+        RaiseSuggestion(new ButlerSuggestion(
+            ButlerSuggestionKind.Resume,
+            "欢迎回来",
+            $"刚才空闲了大约 {_lastIdleDuration.TotalMinutes:F0} 分钟，要进入什么状态？",
+            null,
+            0.8,
+            RiskLevel.Low));
+    }
+
+    private void RaiseSuggestion(ButlerSuggestion suggestion)
+    {
+        var now = DateTimeOffset.Now;
+        if (suggestion.Title == _lastSuggestionTitle
+            && now - _lastSuggestionAt < TimeSpan.FromMinutes(2))
+            return;
+
+        _lastSuggestionTitle = suggestion.Title;
+        _lastSuggestionAt = now;
+        SuggestionRaised?.Invoke(suggestion);
+    }
+
+    private ChatReply OpenCommand(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            return new ChatReply("要打开什么？");
+
+        var url = KnownUrl(target);
+        if (url is null && Uri.TryCreate(target, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            url = target;
+
+        var action = url is not null
+            ? new ButlerAction("open_url", url)
+            : new ButlerAction("launch_app", target);
+
+        return new ChatReply(
+            $"好的，要我现在打开「{target}」吗？",
+            new ButlerSuggestion(
+                ButlerSuggestionKind.Proactive,
+                $"打开「{target}」",
+                url ?? $"启动程序 {target}",
+                action,
+                0.9,
+                RiskLevel.Low));
+    }
+
+    private static ChatReply ConfirmAction(string name, ButlerAction action) =>
+        new($"「{name}」属于高风险操作，我不会自动执行。确认后才会动手。",
+            new ButlerSuggestion(
+                ButlerSuggestionKind.Proactive,
+                name,
+                "高风险动作，需要二次确认。",
+                action,
+                0.9,
+                RiskLevel.High));
+
+    private async Task<string?> TryChatAsync(string input, CancellationToken ct)
+    {
+        const string system =
+            "你是桌面管家 Butler，说话简短、务实、中文。只输出 JSON：{\"reply\":\"...\"}。" +
+            "不要声称已经执行了任何动作，只能建议。";
+        var user =
+            $"当前状态：{CurrentState.Name}；前台程序：{_lastForeground}；" +
+            $"用户说：{input}";
+
+        try
+        {
+            var content = await _services.Llm.CompleteAsync(system, user, ct);
+            if (string.IsNullOrWhiteSpace(content))
+                return null;
+
+            using var doc = JsonDocument.Parse(content);
+            if (doc.RootElement.TryGetProperty("reply", out var reply)
+                && reply.GetString() is { Length: > 0 } text)
+                return text.Trim();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"对话生成失败：{ex.Message}");
+        }
+
+        return null;
+    }
+
+    private static string FormatQuiz(Quiz quiz)
+    {
+        if (!quiz.IsMultipleChoice)
+            return quiz.Question;
+
+        var lines = new List<string> { quiz.Question };
+        for (var i = 0; i < quiz.Options.Count; i++)
+            lines.Add($"{i + 1}. {quiz.Options[i]}");
+
+        if (quiz.Explanation is not null)
+            lines.Add($"(参考：{quiz.Explanation})");
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string ActionLabel(string action) => action switch
+    {
+        "open_url" => "打开网页",
+        "launch_app" => "启动程序",
+        "close_app" => "关闭程序",
+        "run_script" => "执行脚本",
+        "set_system" => "调整系统设置",
+        "clean_cache" => "清理缓存",
+        "shutdown" => "关机/重启",
+        "foreground" => "使用程序",
+        _ => action
+    };
+
+    private static string? KnownUrl(string target)
+    {
+        var text = target.Trim().ToLowerInvariant().Replace(" ", string.Empty);
+        if (text is "b站" or "bilibili" or "哔哩哔哩")
+            return "https://www.bilibili.com";
+        if (text is "youtube" or "油管")
+            return "https://www.youtube.com";
+        if (text is "leetcode" or "力扣")
+            return "https://leetcode.cn";
+        if (text is "github")
+            return "https://github.com";
+        if (text is "百度" or "baidu")
+            return "https://www.baidu.com";
+        return null;
+    }
+
+    private static string Trim(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return "当前窗口";
+        return text.Length <= 30 ? text : text[..30] + "…";
+    }
+
+    private void AddChat(string speaker, string text)
+    {
+        _log.Info($"[chat] {speaker}: {text}");
+        ChatMessageAdded?.Invoke(new ChatMessage(DateTimeOffset.Now, false, text));
+    }
+}

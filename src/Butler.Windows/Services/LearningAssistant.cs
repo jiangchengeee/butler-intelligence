@@ -1,0 +1,194 @@
+using System.Text.Json;
+using Butler.Core.Abstractions;
+
+namespace Butler.Windows.Services;
+
+public enum LearningEventKind
+{
+    Stuck,
+    VideoFinished
+}
+
+public sealed record LearningEvent(
+    LearningEventKind Kind,
+    string AppName,
+    string WindowTitle);
+
+public sealed record Quiz(
+    string Question,
+    IReadOnlyList<string> Options,
+    int? AnswerIndex,
+    string? Explanation)
+{
+    public bool IsMultipleChoice => Options.Count >= 2 && AnswerIndex is not null;
+}
+
+/// <summary>学习状态特殊交互：刷题卡住提示 + 视频看完自测；LLM 不可用时都有规则兜底。</summary>
+public sealed class LearningAssistant
+{
+    private static readonly TimeSpan StuckIdle = TimeSpan.FromMinutes(3);
+    private static readonly TimeSpan StuckDwell = TimeSpan.FromMinutes(8);
+    private static readonly TimeSpan StuckCooldown = TimeSpan.FromMinutes(20);
+    private static readonly TimeSpan VideoDwell = TimeSpan.FromMinutes(10);
+
+    private readonly ILLMProvider _llm;
+    private ForegroundCategory _category = ForegroundCategory.Unknown;
+    private DateTimeOffset _categorySince;
+    private DateTimeOffset _lastStuckAt = DateTimeOffset.MinValue;
+    private bool _stuckRaised;
+    private string _title = string.Empty;
+
+    public LearningAssistant(ILLMProvider llm) => _llm = llm;
+
+    public IReadOnlyList<LearningEvent> Observe(
+        DateTimeOffset now,
+        ForegroundInfo foreground,
+        TimeSpan idle)
+    {
+        var classification = ForegroundAppClassifier.Classify(
+            foreground.ProcessName, foreground.WindowTitle);
+        var result = new List<LearningEvent>();
+
+        if (classification.Category != _category)
+        {
+            if (_category == ForegroundCategory.VideoLearning
+                && now - _categorySince >= VideoDwell)
+            {
+                result.Add(new LearningEvent(
+                    LearningEventKind.VideoFinished,
+                    ForegroundAppClassifier.Normalize(foreground.ProcessName),
+                    _title));
+            }
+
+            _category = classification.Category;
+            _categorySince = now;
+            _stuckRaised = false;
+            _title = foreground.WindowTitle;
+        }
+        else if (!string.IsNullOrWhiteSpace(foreground.WindowTitle))
+        {
+            _title = foreground.WindowTitle;
+        }
+
+        if (idle < TimeSpan.FromMinutes(1))
+            _stuckRaised = false;
+
+        var isStudyWork = classification.Category
+            is ForegroundCategory.AlgorithmPractice or ForegroundCategory.CodeEditor;
+
+        if (isStudyWork
+            && idle >= StuckIdle
+            && now - _categorySince >= StuckDwell
+            && !_stuckRaised
+            && now - _lastStuckAt >= StuckCooldown)
+        {
+            _stuckRaised = true;
+            _lastStuckAt = now;
+            result.Add(new LearningEvent(
+                LearningEventKind.Stuck,
+                ForegroundAppClassifier.Normalize(foreground.ProcessName),
+                foreground.WindowTitle));
+        }
+
+        return result;
+    }
+
+    public async Task<string> GenerateHintAsync(string windowTitle, CancellationToken ct = default)
+    {
+        var user = string.IsNullOrWhiteSpace(windowTitle)
+            ? "用户正在刷题或写代码，卡住了。给一个不直接给答案的思路提示。"
+            : $"用户正在看：{windowTitle}。他卡住了，给一个不直接给答案的思路提示。";
+
+        var content = await SafeCompleteAsync(
+            "你是学习助手。用 2-3 句中文给思路提示，不直接给答案。" +
+            "只输出 JSON：{\"hint\":\"...\"}", user, ct);
+
+        if (!string.IsNullOrWhiteSpace(content))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(content);
+                if (doc.RootElement.TryGetProperty("hint", out var hint)
+                    && hint.GetString() is { Length: > 0 } text)
+                    return text.Trim();
+            }
+            catch
+            {
+                // 模型偶尔不按 JSON 返回，直接兜底。
+            }
+        }
+
+        return "先把已知条件列出来，写一个最笨的暴力解跑通，再观察哪些步骤在重复——优化的入口通常就在那里。";
+    }
+
+    public async Task<Quiz> GenerateQuizAsync(string windowTitle, CancellationToken ct = default)
+    {
+        var user = string.IsNullOrWhiteSpace(windowTitle)
+            ? "用户刚看完一段学习视频，出 1 道基础自测题考考他。"
+            : $"用户刚看完视频：{windowTitle}。出 1 道基础自测题（4 个选项，答案唯一）。";
+
+        var content = await SafeCompleteAsync(
+            "你是学习助手。只输出 JSON：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
+            "\"answerIndex\":0,\"explanation\":\"...\"}。题目要基础、能检验是否真的看懂。",
+            user,
+            ct);
+
+        if (!string.IsNullOrWhiteSpace(content))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(content);
+                var root = doc.RootElement;
+                var question = root.TryGetProperty("question", out var q) ? q.GetString() : null;
+                var options = new List<string>();
+                if (root.TryGetProperty("options", out var array) && array.ValueKind == JsonValueKind.Array)
+                    options.AddRange(array.EnumerateArray()
+                        .Select(x => x.GetString())
+                        .Where(x => !string.IsNullOrWhiteSpace(x))
+                        .Cast<string>());
+
+                int? answer = null;
+                if (root.TryGetProperty("answerIndex", out var a) && a.TryGetInt32(out var index)
+                    && index >= 0 && index < options.Count)
+                    answer = index;
+
+                var explanation = root.TryGetProperty("explanation", out var e)
+                    ? e.GetString()
+                    : null;
+
+                if (!string.IsNullOrWhiteSpace(question) && options.Count >= 2)
+                    return new Quiz(question.Trim(), options, answer, explanation);
+            }
+            catch
+            {
+                // 走下面的兜底题。
+            }
+        }
+
+        return new Quiz(
+            "用一句话概括你刚学到的内容，并说一个你还没完全弄懂的点。",
+            Array.Empty<string>(),
+            null,
+            "没有字幕或模型不可用时，用「概括 + 自测」的方式代替选择题。");
+    }
+
+    public void Reset()
+    {
+        _category = ForegroundCategory.Unknown;
+        _categorySince = default;
+        _stuckRaised = false;
+        _title = string.Empty;
+    }
+
+    private async Task<string?> SafeCompleteAsync(string system, string user, CancellationToken ct)
+    {
+        try
+        {
+            return await _llm.CompleteAsync(system, user, ct);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
