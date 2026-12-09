@@ -81,6 +81,12 @@
   - `Ask` → 悬浮窗询问。
   - `Ignore` → 不动。
 
+### 4.10 主动建议未知选项
+
+- 枚举后台程序、开机自启项、系统设置（电源计划 / 通知 / VPN 等），找出"用户从未使用 / 从未改动"的项。
+- 生成 `ProactiveSuggestion`（Title、Description、可选 Action、Confidence）。
+- 按 `ConfidencePolicy` 决定自动执行还是询问；默认只建议、不擅自改动。
+
 ### 4.7 VPN 检测与控制
 
 - 实现多个 `IVpnDetector`（FlClash / Clash Verge / v2rayN 等），用进程名 + 控制端口探测识别。
