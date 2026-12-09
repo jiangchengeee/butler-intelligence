@@ -174,7 +174,13 @@ public sealed class ButlerRuntime : IAsyncDisposable
             Task.Run(() => RunLoopAsync("idle", TimeSpan.FromSeconds(15), IdleTickAsync, ct), ct),
             Task.Run(() => RunLoopAsync("suggestions",
                 TimeSpan.FromMinutes(Math.Max(1, Settings.SuggestionIntervalMinutes)), SuggestionTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("vpn", TimeSpan.FromSeconds(20), VpnTickAsync, ct), ct)
+            Task.Run(() => RunLoopAsync("vpn", TimeSpan.FromSeconds(20), VpnTickAsync, ct), ct),
+            Task.Run(() => RunLoopAsync("local-model", TimeSpan.FromSeconds(60),
+                async token =>
+                {
+                    await _localModel.RefreshStatusAsync(token);
+                    LocalModelStatusChanged?.Invoke();
+                }, ct), ct)
         };
 
         AddChat("系统", "Butler 已启动，正在后台学习你的使用习惯。默认只读模式，不会擅自执行动作。");

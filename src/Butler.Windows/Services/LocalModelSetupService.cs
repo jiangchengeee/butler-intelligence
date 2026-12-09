@@ -257,13 +257,16 @@ public sealed class LocalModelSetupService
         return await PullModelAsync(exe, model, progress, ct);
     }
 
+    private string ApiBaseUrl => _settings().OllamaBaseUrl
+        .Replace("localhost", "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+        .TrimEnd('/');
+
     private async Task<bool> IsServerUpAsync(CancellationToken ct)
     {
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-            using var response = await http.GetAsync(
-                $"{_settings().OllamaBaseUrl.TrimEnd('/')}/api/tags", ct);
+            using var response = await http.GetAsync($"{ApiBaseUrl}/api/tags", ct);
             return response.IsSuccessStatusCode;
         }
         catch
@@ -277,8 +280,7 @@ public sealed class LocalModelSetupService
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            using var response = await http.GetAsync(
-                $"{_settings().OllamaBaseUrl.TrimEnd('/')}/api/tags", ct);
+            using var response = await http.GetAsync($"{ApiBaseUrl}/api/tags", ct);
             if (!response.IsSuccessStatusCode)
                 return false;
 
