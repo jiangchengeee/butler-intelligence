@@ -35,7 +35,9 @@ public sealed class IntentService
     {
         const string system =
             "你是意图识别助手。根据用户的话，从候选状态 id 中选择最匹配的一个。" +
-            "只输出 JSON：{\"stateId\":\"...\"}；无法判断时输出 {\"stateId\":null}。";
+            "只输出 JSON：{\"stateId\":\"...\"}；无法判断时输出 {\"stateId\":null}。" +
+            "注意：用户只是在提问、请教知识或闲聊（例如问某个语言的特性、问时间），并不是想切换状态，" +
+            "必须输出 {\"stateId\":null}。只有明确表达想进入某个状态时才给出状态 id。";
         var user = $"候选状态 id：{string.Join("、", ids)}\n用户说：{input}";
 
         var content = await _llm.CompleteAsync(system, user, ct);

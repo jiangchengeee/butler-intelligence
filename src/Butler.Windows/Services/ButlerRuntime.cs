@@ -386,39 +386,54 @@ public sealed class ButlerRuntime : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
 
-        try
+        // 提问（“C++ 有哪些特性”“现在几点”）不是切状态请求，直接交给聊天模型回答。
+        if (!LooksLikeQuestion(text))
         {
-            var states = _catalog.States.Select(_catalog.ToCore).ToList();
-            var intent = await new IntentService(_services.Llm).ResolveAsync(text, states, timeout.Token);
-            if (intent is not null)
+            try
             {
-                var state = _catalog.States.FirstOrDefault(s => s.Id == intent.StateId);
-                if (state is null)
-                    return new ChatReply("我识别到了状态，但找不到它的定义。");
+                var states = _catalog.States.Select(_catalog.ToCore).ToList();
+                var intent = await new IntentService(_services.Llm).ResolveAsync(text, states, timeout.Token);
+                if (intent is not null)
+                {
+                    var state = _catalog.States.FirstOrDefault(s => s.Id == intent.StateId);
+                    if (state is null)
+                        return new ChatReply("我识别到了状态，但找不到它的定义。");
 
-                if (state.Id == CurrentState.Id)
-                    return new ChatReply($"你已经在「{state.Name}」状态了。");
+                    if (state.Id == CurrentState.Id)
+                        return new ChatReply($"你已经在「{state.Name}」状态了。");
 
-                return new ChatReply(
-                    $"听起来你想进入「{state.Name}」。点下面的按钮确认切换。",
-                    new ButlerSuggestion(
-                        ButlerSuggestionKind.SwitchState,
-                        $"切换到「{state.Name}」",
-                        state.Description,
-                        null,
-                        0.9,
-                        RiskLevel.Low,
-                        state.Id));
+                    return new ChatReply(
+                        $"听起来你想进入「{state.Name}」。点下面的按钮确认切换。",
+                        new ButlerSuggestion(
+                            ButlerSuggestionKind.SwitchState,
+                            $"切换到「{state.Name}」",
+                            state.Description,
+                            null,
+                            0.9,
+                            RiskLevel.Low,
+                            state.Id));
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            _log.Warn($"意图识别失败：{ex.Message}");
+            catch (Exception ex)
+            {
+                _log.Warn($"意图识别失败：{ex.Message}");
+            }
         }
 
         var reply = await TryChatAsync(text, timeout.Token);
         if (!string.IsNullOrWhiteSpace(reply))
-            return new ChatReply(reply);
+        {
+            var localReady = _localModel.StatusText.Contains("就绪", StringComparison.Ordinal);
+            var deepSeekReady = !string.IsNullOrWhiteSpace(Settings.DeepSeekApiKey)
+                               || !string.IsNullOrWhiteSpace(
+                                   Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY"));
+            var source = localReady
+                ? "本地模型 qwen2.5:3b"
+                : deepSeekReady
+                    ? "DeepSeek"
+                    : null;
+            return new ChatReply(source is null ? reply : reply + $"\n\n（由 {source} 回答）");
+        }
 
         return new ChatReply(
             "我还没完全听懂。你可以说「我想学习」「打开 B 站」「清理缓存」，" +
@@ -1143,6 +1158,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _lastSuggestionAt = now;
         SuggestionRaised?.Invoke(suggestion);
     }
+
+    private static bool LooksLikeQuestion(string text) =>
+        text.Contains('？') || text.Contains('?')
+        || new[]
+        {
+            "哪些", "什么", "怎么", "为什么", "为何", "多少", "几点", "介绍",
+            "如何", "是谁", "哪一", "有哪些", "能不能", "可以吗", "是什么"
+        }.Any(word => text.Contains(word, StringComparison.Ordinal));
 
     private static bool IsGreeting(string text)
     {
