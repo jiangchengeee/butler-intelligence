@@ -13,7 +13,8 @@ public sealed record VpnStatus(
     bool Enabled,
     string? Node,
     string? Mode,
-    string Message)
+    string Message,
+    bool CanAutoToggle = true)
 {
     public static readonly VpnStatus NotDetected =
         new(false, "未检测到", false, null, null, "没有识别到 FlClash / Clash / v2rayN");
@@ -66,7 +67,8 @@ public sealed class VpnService : IDisposable
         {
             var status = flclash.GetStatus();
             Status = new VpnStatus(
-                true, "FlClash", status.Enabled, null, status.Mode, status.Message);
+                true, "FlClash", status.Enabled, null, status.Mode, status.Message,
+                CanAutoToggle: false);
             return Status;
         }
 
@@ -101,7 +103,8 @@ public sealed class VpnService : IDisposable
                         : $"{clash.DisplayName} · {transport}";
 
                     Status = new VpnStatus(
-                        true, clash.DisplayName, enabled, status.Node, status.Mode, message);
+                        true, clash.DisplayName, enabled, status.Node, status.Mode, message,
+                        CanAutoToggle: !clash.ManageTun);
                 }
             }
             catch (Exception ex)

@@ -154,6 +154,19 @@ public sealed class VpnAutoPolicy
             return;
         }
 
+        // FlClash 的 VPN 总开关不受 external-controller 控制，硬改 TUN 会被它改回，
+        // 这里只提示一次，不反复尝试。
+        if (!status.CanAutoToggle)
+        {
+            if (!string.Equals(_autoSite, site, StringComparison.OrdinalIgnoreCase))
+            {
+                _autoSite = site;
+                _notify($"检测到 {site}，但 FlClash 的 VPN 开关需要你手动打开；打开后我会自动保持节点可用。");
+            }
+
+            return;
+        }
+
         // 用户在这一轮外网访问里手动关过 VPN，就不要再自动打开。
         if (string.Equals(_autoSite, site, StringComparison.OrdinalIgnoreCase))
             return;
