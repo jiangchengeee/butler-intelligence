@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 148 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 151 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -100,7 +100,8 @@
 - `ConfiguredVpnDetector`：优先探测 `VpnControllerUrl`；`ClashVpnDetector`：按进程名 + 常见端口 9090/9097/9091/6170/9099；`V2rayNVpnDetector`：系统代理开关。
 - `WebStatusMonitor`：只在 VPN 已开启时探测 gstatic；失败用于换节点，不再用全局探测决定是否开 VPN。
 - `VpnAutoPolicy`：前台浏览器标题命中 Google/YouTube/GitHub 等才尝试开；离开外网 5 分钟（`VpnIdleDisableMinutes`）自动关；只关 Butler 自己开的，不关用户手动开的。
-- **按需开关限制**：FlClash 会把它自己的 VPN 开关状态同步回配置，external-controller 的 `PATCH /configs tun` 会被改回 false；因此 FlClash 下 Butler 只能检测并提示“请打开 FlClash 的 VPN 开关”，不能真正自动开。Clash Verge/Mihomo 等接受 TUN API 的客户端可以自动开关。
+- **Clash Verge**：`ClashVergeVpnDetector` 读取 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml` 的 external-controller/secret/mixed-port，通过系统代理注册表开关 VPN（不碰 TUN），`CanAutoToggle=true`，已实测 Google/YouTube 自动开启。
+- **FlClash 限制**：FlClash 会把它自己的 VPN 开关状态同步回配置，external-controller 的 `PATCH /configs tun` 会被改回 false；FlClash 下 Butler 只能检测并提示“请打开 FlClash 的 VPN 开关”，不能真正自动开。
 - 启动时立即刷新一次 VPN 状态，避免界面先显示“未识别”再等 60 秒。
 - 已知限制：FlClash 未开启 external-controller 时无法自动切节点；v2rayN 只能开关系统代理。
 
@@ -191,7 +192,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 148 个测试通过。
+- [x] 151 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。

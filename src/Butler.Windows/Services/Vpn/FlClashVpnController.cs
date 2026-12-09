@@ -137,7 +137,8 @@ public sealed class FlClashVpnDetector : Butler.Core.Vpn.IVpnDetector
                         _log,
                         "FlClash",
                         manageTun: true,
-                        mixedPort: config.MixedPort);
+                        mixedPort: config.MixedPort,
+                        canAutoToggle: false);
                 }
             }
             catch

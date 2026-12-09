@@ -20,7 +20,9 @@ public sealed class ClashVpnController : IVpnController, IDisposable
     private readonly string _group;
     private readonly IAppLog? _log;
     private readonly bool _manageTun;
+    private readonly bool _manageSystemProxy;
     private readonly int _mixedPort;
+    private readonly int _systemProxyPort;
     private readonly Action<bool, string> _setSystemProxy;
 
     public ClashVpnController(
@@ -30,21 +32,33 @@ public sealed class ClashVpnController : IVpnController, IDisposable
         string displayName = "Clash",
         bool manageTun = false,
         int mixedPort = 7890,
-        Action<bool, string>? systemProxySetter = null)
+        Action<bool, string>? systemProxySetter = null,
+        bool manageSystemProxy = false,
+        int systemProxyPort = 7897,
+        bool canAutoToggle = true)
     {
         _http = http;
         _group = string.IsNullOrWhiteSpace(group) ? "PROXY" : group;
         _log = log;
         DisplayName = string.IsNullOrWhiteSpace(displayName) ? "Clash" : displayName;
         _manageTun = manageTun;
+        _manageSystemProxy = manageSystemProxy;
         _mixedPort = mixedPort > 0 ? mixedPort : 7890;
+        _systemProxyPort = systemProxyPort > 0 ? systemProxyPort : 7897;
         _setSystemProxy = systemProxySetter ?? SystemProxyState.SetEnabled;
+        CanAutoToggle = canAutoToggle;
     }
 
     public string DisplayName { get; }
 
     /// <summary>FlClash 由 Butler 直接管理 TUN 开关；普通 Clash 只切 mode。</summary>
     public bool ManageTun => _manageTun;
+
+    /// <summary>Clash Verge 通过系统代理开关控制，较 TUN 更稳定且不影响 Clash Verge 自己的 TUN 状态。</summary>
+    public bool ManageSystemProxy => _manageSystemProxy;
+
+    /// <summary>是否允许 Butler 自动开关（FlClash 的 UI 开关不受外部控制，设为 false）。</summary>
+    public bool CanAutoToggle { get; }
 
     public static HttpClient CreateHttpClient(
         string baseUrl,
@@ -110,6 +124,12 @@ public sealed class ClashVpnController : IVpnController, IDisposable
 
     public async Task SetEnabledAsync(bool enabled, CancellationToken ct = default)
     {
+        if (_manageSystemProxy)
+        {
+            _setSystemProxy(enabled, $"127.0.0.1:{_systemProxyPort}");
+            return;
+        }
+
         if (!_manageTun)
         {
             using var modeResponse = await _http.PatchAsJsonAsync(

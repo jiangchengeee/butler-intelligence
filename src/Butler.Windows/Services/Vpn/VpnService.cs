@@ -84,19 +84,25 @@ public sealed class VpnService : IDisposable
                 else
                 {
                     var systemProxyOn = SystemProxyState.IsEnabled();
-                    var enabled = clash.ManageTun
-                        ? status.Tun == true || systemProxyOn
-                        : !string.Equals(status.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+                    var enabled = clash.ManageSystemProxy
+                        ? systemProxyOn
+                        : clash.ManageTun
+                            ? status.Tun == true || systemProxyOn
+                            : !string.Equals(status.Mode, "direct", StringComparison.OrdinalIgnoreCase);
 
-                    var transport = clash.ManageTun
-                        ? status.Tun == true
-                            ? "TUN"
-                            : systemProxyOn
-                                ? "系统代理"
-                                : "未启用"
-                        : enabled
-                            ? "代理"
-                            : "直连";
+                    var transport = clash.ManageSystemProxy
+                        ? systemProxyOn
+                            ? "系统代理"
+                            : "未启用"
+                        : clash.ManageTun
+                            ? status.Tun == true
+                                ? "TUN"
+                                : systemProxyOn
+                                    ? "系统代理"
+                                    : "未启用"
+                            : enabled
+                                ? "代理"
+                                : "直连";
 
                     var message = enabled
                         ? $"{clash.DisplayName} · {transport} · 节点：{status.Node ?? "未知"}（{status.Mode}）"
@@ -104,7 +110,7 @@ public sealed class VpnService : IDisposable
 
                     Status = new VpnStatus(
                         true, clash.DisplayName, enabled, status.Node, status.Mode, message,
-                        CanAutoToggle: !clash.ManageTun);
+                        CanAutoToggle: clash.CanAutoToggle);
                 }
             }
             catch (Exception ex)
