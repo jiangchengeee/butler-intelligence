@@ -12,6 +12,14 @@ public sealed class LocalModelSetupService
     private readonly Func<AppSettings> _settings;
     private string _statusText = "未检查";
     private static int _pullInProgress;
+    private readonly Dictionary<string, (long Total, long Completed)> _pullLayers = new();
+    private int _pullPercent;
+
+    /// <summary>拉取进度变化时触发（UI 用于刷新进度条）。</summary>
+    public event Action? ProgressChanged;
+
+    public bool IsPulling => Volatile.Read(ref _pullInProgress) == 1;
+    public int PullPercent => _pullPercent;
 
     public LocalModelSetupService(IAppLog log, Func<AppSettings> settings)
     {
@@ -244,6 +252,11 @@ public sealed class LocalModelSetupService
 
     private async Task<bool> PullModelAsync(string exe, string model, Action<string>? progress, CancellationToken ct)
     {
+        lock (_pullLayers)
+            _pullLayers.Clear();
+        _pullPercent = 0;
+        ProgressChanged?.Invoke();
+
         try
         {
             var psi = new ProcessStartInfo(exe, $"pull {model}")
@@ -258,11 +271,18 @@ public sealed class LocalModelSetupService
             if (process is null)
                 return false;
 
-            var stdout = process.StandardOutput.ReadToEndAsync(ct);
-            var stderr = process.StandardError.ReadToEndAsync(ct);
-            var lastReport = DateTimeOffset.MinValue;
+            var stdout = Task.Run(async () =>
+            {
+                while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
+                    HandlePullLine(line);
+            }, ct);
+            var stderr = Task.Run(async () =>
+            {
+                while (await process.StandardError.ReadLineAsync(ct) is { } line)
+                    HandlePullLine(line);
+            }, ct);
 
-            // 拉取是长任务：最多每 5 分钟报一次进度，避免聊天刷屏。
+            var lastReport = DateTimeOffset.MinValue;
             while (!process.HasExited)
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
@@ -274,16 +294,71 @@ public sealed class LocalModelSetupService
             }
 
             await Task.WhenAll(stdout, stderr);
-            var text = await stdout;
             _log.Info($"ollama pull {model} exit={process.ExitCode}");
-            if (process.ExitCode != 0)
-                _log.Warn($"ollama pull 输出：{text[^500..]}");
             return process.ExitCode == 0;
         }
         catch (Exception ex)
         {
             _log.Error("拉取本地模型失败", ex);
             return false;
+        }
+        finally
+        {
+            _pullPercent = 0;
+            ProgressChanged?.Invoke();
+        }
+    }
+
+    /// <summary>解析 ollama pull 的进度行：JSON 的 total/completed，或文本里的百分比。</summary>
+    private void HandlePullLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+
+        try
+        {
+            if (line.Contains("\"total\"", StringComparison.Ordinal))
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                var digest = root.TryGetProperty("digest", out var d) ? d.GetString() : null;
+                var total = root.TryGetProperty("total", out var t) ? t.GetInt64() : 0;
+                var completed = root.TryGetProperty("completed", out var c) ? c.GetInt64() : 0;
+
+                if (!string.IsNullOrWhiteSpace(digest) && total > 0)
+                {
+                    lock (_pullLayers)
+                        _pullLayers[digest] = (total, completed);
+
+                    long all = 0, done = 0;
+                    lock (_pullLayers)
+                    {
+                        foreach (var (t2, c2) in _pullLayers.Values)
+                        {
+                            all += t2;
+                            done += c2;
+                        }
+                    }
+
+                    _pullPercent = all > 0 ? (int)Math.Clamp(done * 100 / all, 0, 99) : 0;
+                    _statusText = $"正在下载模型 {_settings().OllamaModel}：{done / 1024d / 1024d:F0} / {all / 1024d / 1024d:F0} MB（{_pullPercent}%）";
+                    ProgressChanged?.Invoke();
+                }
+
+                return;
+            }
+
+            var match = System.Text.RegularExpressions.Regex.Match(line, @"(\d{1,3}(?:\.\d+)?)%");
+            if (match.Success && int.TryParse(match.Groups[1].Value, out var percent))
+            {
+                _pullPercent = Math.Clamp(percent, 0, 99);
+                _statusText = $"正在下载模型 {_settings().OllamaModel}：{_pullPercent}%";
+                ProgressChanged?.Invoke();
+            }
+        }
+        catch
+        {
+            // 非 JSON 行忽略。
         }
     }
 }

@@ -116,6 +116,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         _clashVergeSetup = new ClashVergeSetupService(log);
         _localModel = new LocalModelSetupService(log, () => Settings);
+        _localModel.ProgressChanged += () => LocalModelStatusChanged?.Invoke();
     }
 
     public AppSettings Settings => _settings;
@@ -124,6 +125,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     public SystemSnapshot? Snapshot { get; private set; }
     public VpnStatus VpnStatus => _vpn.Status;
     public string LocalModelStatus => _localModel.StatusText;
+    public bool LocalModelPulling => _localModel.IsPulling;
+    public int LocalModelPullPercent => _localModel.PullPercent;
     public event Action? LocalModelStatusChanged;
     public bool IsGaming => _gaming;
     public string ApiUrl { get; private set; } = string.Empty;

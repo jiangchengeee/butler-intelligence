@@ -221,6 +221,12 @@
                                            Foreground="{StaticResource SubTextBrush}" TextWrapping="Wrap" />
                                 <TextBlock Text="{Binding PredictionText}" Margin="0,3,0,0" FontSize="11"
                                            Foreground="#FFC9BDFF" TextWrapping="Wrap" />
+                                <ProgressBar Value="{Binding AiPullPercent, Mode=OneWay}" Maximum="100" Height="5"
+                                             Visibility="{Binding AiPulling, Converter={StaticResource BoolToVis}}"
+                                             Margin="0,5,0,0" />
+                                <TextBlock Text="{Binding AiStatusText, Mode=OneWay}" Margin="0,3,0,0" FontSize="10.5"
+                                           Foreground="{StaticResource SubTextBrush}" TextWrapping="Wrap"
+                                           Visibility="{Binding AiPulling, Converter={StaticResource BoolToVis}}" />
                             </StackPanel>
                         </Border>
 
@@ -307,6 +313,9 @@
                                            Foreground="{StaticResource AccentBrush}" Margin="0,12,0,4" />
                                 <TextBlock Text="{Binding AiStatusText}" FontSize="11"
                                            Foreground="{StaticResource SubTextBrush}" TextWrapping="Wrap" />
+                                <ProgressBar Value="{Binding AiPullPercent, Mode=OneWay}" Maximum="100" Height="6"
+                                             Visibility="{Binding AiPulling, Converter={StaticResource BoolToVis}}"
+                                             Margin="0,6,0,2" />
                                 <Button Content="部署 / 检查本地模型" Style="{StaticResource FlatButton}"
                                         HorizontalAlignment="Left" Margin="0,6,0,4" Click="OnSetupLocalModel" />
                                 <CheckBox Content="自动部署本地模型"
