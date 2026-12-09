@@ -56,6 +56,9 @@ public sealed class AppSettings
     /// <summary>离开外网站点多少分钟后自动关闭 VPN；0 表示不自动关闭。</summary>
     public int VpnIdleDisableMinutes { get; set; } = 5;
 
+    /// <summary>true：VPN 开着（包括手动开的）就由按需策略接管，不在外网超时后自动关；false：只关 Butler 自己开的。</summary>
+    public bool VpnAdoptExisting { get; set; } = true;
+
     public int IdleMinutes { get; set; } = 15;
 
     /// <summary>管家窗口多少分钟没有交互后自动最小化到任务栏；0 = 不自动最小化。默认 3 分钟。</summary>

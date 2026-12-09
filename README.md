@@ -33,7 +33,7 @@
 - 按需 VPN：只有前台浏览器标题命中 Google / YouTube / GitHub 等外网站点时才尝试开，国内网页不会因为 gstatic 探测失败被误开；Clash Verge 通过系统代理自动开关（实测 Google/YouTube 可用）；FlClash 的 VPN 开关不受 external-controller 控制，会明确提示手动打开
 - FlClash 自动迁移：检测到 FlClash 而没装 Clash Verge 时，用随项目发布的 `assets/installers/Clash.Verge_2.5.10_x64-setup.exe`（SHA256 校验）静默装好 Clash Verge，把 FlClash 订阅配置迁移成 Clash Verge local 配置，开启 external-controller 后关闭 FlClash；设置里可关
 - 节点自动恢复：只在外网站点前台时探测；**切到 GitHub/YouTube 等新外网站点时主动全节点测速**，失败/延迟 >1.5 秒也会切最低延迟；**扫描 Clash 组里的全部节点**（并发 16），不再只看前 16 个；看抖音等国内页面不会换节点，也不会被「剩余流量/套餐到期」这类订阅信息条目误导；从 Google 快速切回抖音时，已发出的探测会被忽略
-- 按需关闭：离开外网 5 分钟自动关 VPN；上次遗留的 VPN 开着也会被接管，不在外网就关掉
+- 按需关闭：离开外网 5 分钟自动关 VPN；默认连手动/上次遗留的 VPN 也接管，不在外网就关掉（`VpnAdoptExisting=false` 则只关 Butler 自己开的）
 - 主动建议：开机自启项、长期挂着的后台程序、学习时通知没关
 - 建议可忽略：点「不再提醒」会持久化，重启后也不再问；正在运行的启动项和音乐类应用不会被建议关闭
 - 聊天可复制：每条消息都是只读文本框，拖选后 Ctrl+C；问「你是谁 / 能干什么」会给结构化介绍，说「没听懂」会给更短的解释

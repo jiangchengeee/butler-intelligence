@@ -6,7 +6,8 @@ namespace Butler.Windows.Services.Vpn;
 
 /// <summary>
 /// 按需 VPN：只有前台浏览器标题命中 Google/YouTube 等外网站点时才自动开，
-/// 离开后一段时间自动关；只关 Butler 自己开的，不会关用户手动开的 VPN。
+/// 离开后一段时间自动关。默认把已经开着的 VPN 也接管（VpnAdoptExisting=true），
+/// 不在外网就关掉；设为 false 时只关 Butler 自己开的，不碰手动开的 VPN。
 /// 不再用 gstatic 全局探测来决定开关，避免国内网页也一直开 VPN。
 /// </summary>
 public sealed class VpnAutoPolicy
@@ -144,9 +145,9 @@ public sealed class VpnAutoPolicy
                 _autoEnabled = false;
                 _autoSite = null;
             }
-            else
+            else if (settings.VpnAdoptExisting)
             {
-                // VPN 是开着的（包括上次遗留的），统一由按需策略接管：不在外网就关掉。
+                // VPN 是开着的（包括上次遗留/手动开的），由按需策略接管：不在外网就关掉。
                 _autoEnabled = true;
             }
 
@@ -177,7 +178,8 @@ public sealed class VpnAutoPolicy
 
         if (status.Enabled)
         {
-            _autoEnabled = true;
+            if (_autoEnabled || settings.VpnAdoptExisting)
+                _autoEnabled = true;
             if (_autoEnabled)
                 _autoSite = site;
 

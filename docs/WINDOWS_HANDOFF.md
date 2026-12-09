@@ -110,7 +110,7 @@
 - 订阅信息条目（剩余流量/套餐到期/流量/到期等）会被 `IsSelectableNode` 过滤，不会切换过去。
 - `VpnService.EnsureHealthyAsync`：外网站点停留时每 60 秒检查当前节点延迟，>1500ms 自动换最低延迟；策略组（自动选择/节点选择）跳过直接测延迟。
 - 聊天输入「网络不好」「换节点」会立刻触发最低延迟节点选择。
-- `VpnAutoPolicy`：前台浏览器标题命中 Google/YouTube/GitHub 等才尝试开；离开外网 5 分钟（`VpnIdleDisableMinutes`）自动关；只关 Butler 自己开的，不关用户手动开的。
+- `VpnAutoPolicy`：前台浏览器标题命中 Google/YouTube/GitHub 等才尝试开；离开外网 5 分钟（`VpnIdleDisableMinutes`）自动关。接管边界由 `VpnAdoptExisting` 决定：true（默认）连手动开的 VPN 也接管并在不在外网时关掉；false 只关 Butler 自己开的。
 - **Clash Verge**：`ClashVergeVpnDetector` 读取 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml` 的 external-controller/secret/mixed-port，通过系统代理注册表开关 VPN（不碰 TUN），`CanAutoToggle=true`，已实测 Google/YouTube 自动开启。
 - `ClashVergeSetupService`：FlClash 用户自动迁移。安装包 `assets/installers/Clash.Verge_2.5.10_x64-setup.exe`（57.3MB，SHA256 校验后 `/S` 静默安装 + UAC）；把 FlClash `profiles\*.yaml` 复制为 Clash Verge local 配置并写 `profiles.yaml`；写 `verge.yaml`（external-controller、auto launch、静默启动）；启动后探测 9097；成功后关闭 FlClash。`ClashVergeAutoSetup=true` 时每 12 小时检查一次，安装进行中不重入。
 - **FlClash 限制**：FlClash 会把它自己的 VPN 开关状态同步回配置，external-controller 的 `PATCH /configs tun` 会被改回 false；FlClash 下 Butler 只能检测并提示“请打开 FlClash 的 VPN 开关”，不能真正自动开。
