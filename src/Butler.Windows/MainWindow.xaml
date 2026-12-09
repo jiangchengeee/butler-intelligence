@@ -300,6 +300,8 @@
                                 <CheckBox Content="3 分钟没使用自动最小化"
                                           IsChecked="{Binding AutoMinimizeUi, Mode=OneWay}"
                                           Click="OnToggleAutoMinimize" />
+                                <CheckBox Content="用 FlClash 时自动装好 Clash Verge"
+                                          IsChecked="{Binding ClashVergeAutoSetup, Mode=TwoWay}" />
                                 <CheckBox Content="允许自动关闭后台程序（置信度 ≥ 90%）"
                                           IsChecked="{Binding AllowAutoClose}" />
 

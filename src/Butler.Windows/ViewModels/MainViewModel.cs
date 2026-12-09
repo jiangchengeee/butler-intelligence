@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Butler.Core.Models;
@@ -101,6 +101,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (_settings.UiAutoMinimizeMinutes == minutes)
                 return;
             _settings.UiAutoMinimizeMinutes = minutes;
+            Save();
+            Raise();
+        }
+    }
+
+    public bool ClashVergeAutoSetup
+    {
+        get => _settings.ClashVergeAutoSetup;
+        set
+        {
+            if (_settings.ClashVergeAutoSetup == value)
+                return;
+            _settings.ClashVergeAutoSetup = value;
             Save();
             Raise();
         }

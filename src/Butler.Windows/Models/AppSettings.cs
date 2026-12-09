@@ -69,6 +69,9 @@ public sealed class AppSettings
     /// <summary>新装/新数据先安静学习多少小时再开始主动建议；0 = 不等待。</summary>
     public int LearningWarmupHours { get; set; } = 24;
 
+    /// <summary>检测到 FlClash 且没装 Clash Verge 时，自动安装 Clash Verge 并迁移 FlClash 配置。</summary>
+    public bool ClashVergeAutoSetup { get; set; } = true;
+
     public string CurrentStateId { get; set; } = "game";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

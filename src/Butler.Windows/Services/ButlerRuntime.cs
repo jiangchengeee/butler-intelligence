@@ -42,6 +42,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private readonly VpnService _vpn;
     private readonly VpnAutoPolicy _vpnPolicy;
     private readonly WebStatusMonitor _webMonitor;
+    private readonly ClashVergeSetupService _clashVergeSetup;
 
     private readonly object _settingsGate = new();
     private CancellationTokenSource? _cts;
@@ -57,6 +58,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastMineAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSuggestionAt = DateTimeOffset.MinValue;
     private string? _lastSuggestionTitle;
+    private DateTimeOffset _lastClashVergeSetupAttempt = DateTimeOffset.MinValue;
+    private bool _clashVergeSetupRunning;
     private string? _previousPowerPlan;
     private TimeSpan _lastIdleDuration;
     private bool _gaming;
@@ -107,6 +110,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
             // 用实时前台窗口判断，避免刚切到抖音、策略循环还没刷新时误换节点。
             () => VpnAutoPolicy.DetectSite(_foregroundSource.GetForeground()) is not null);
         _webMonitor.Notified += message => Notify(message);
+
+        _clashVergeSetup = new ClashVergeSetupService(log);
     }
 
     public AppSettings Settings => _settings;
@@ -258,6 +263,35 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             var message = await _vpn.SelectFastestAsync(ct);
             return new ChatReply(message);
+        }
+
+        if (text.Contains("clash", StringComparison.OrdinalIgnoreCase)
+            && (text.Contains("装", StringComparison.Ordinal) || text.Contains("安装", StringComparison.Ordinal)))
+        {
+            if (_clashVergeSetupRunning)
+                return new ChatReply("正在安装 Clash Verge，稍等。");
+            if (_clashVergeSetup.IsInstalled())
+                return new ChatReply("Clash Verge 已经安装。");
+
+            _clashVergeSetupRunning = true;
+            try
+            {
+                var outcome = await _clashVergeSetup.EnsureSetupAsync(
+                    installAllowed: true,
+                    progress: message => AddChat("系统", message),
+                    ct);
+                if (outcome == ClashVergeSetupOutcome.Installed)
+                {
+                    await ApplyClashVergeSettingsAsync(ct);
+                    return new ChatReply("Clash Verge 已装好，FlClash 配置已迁移。");
+                }
+
+                return new ChatReply("安装没有完成，看上面的提示。");
+            }
+            finally
+            {
+                _clashVergeSetupRunning = false;
+            }
         }
 
         if (text.StartsWith("打开", StringComparison.Ordinal))
@@ -680,11 +714,69 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var status = await _vpn.RefreshAsync(force: false, ct);
         VpnStatusUpdated?.Invoke(status);
 
+        // 检测到 FlClash 而没装 Clash Verge 时，自动装好并迁移配置。
+        await TryAutoSetupClashVergeAsync(status, ct);
+
         // 只有 VPN 已经开着时才做“失败换节点”，VPN 关闭时交给按需策略决定是否开，
         // 避免国内网页访问 gstatic 失败就误开 VPN。
         // 只有正在看外网站点时才做网络探测/换节点；看抖音等国内页面不折腾节点。
         if (status.Detected && status.Enabled && Settings.VpnAutoAdjust && _vpnPolicy.IsForeignActive)
             await _webMonitor.CheckAsync(ct);
+    }
+
+    private async Task TryAutoSetupClashVergeAsync(VpnStatus status, CancellationToken ct)
+    {
+        if (_clashVergeSetupRunning || !Settings.ClashVergeAutoSetup || _clashVergeSetup.IsInstalled())
+            return;
+
+        if (DateTimeOffset.Now - _lastClashVergeSetupAttempt < TimeSpan.FromHours(12))
+            return;
+
+        var flClashInUse = status.Detected && string.Equals(status.Name, "FlClash", StringComparison.OrdinalIgnoreCase);
+        if (!flClashInUse && !_clashVergeSetup.IsFlClashPresent())
+            return;
+
+        _lastClashVergeSetupAttempt = DateTimeOffset.Now;
+        _clashVergeSetupRunning = true;
+        AddChat("系统", "检测到你在用 FlClash。Butler 的自动开关只支持 Clash Verge，正在自动安装并配置（弹出 UAC 授权框时请点「是」）…");
+        try
+        {
+            var outcome = await _clashVergeSetup.EnsureSetupAsync(
+                installAllowed: true,
+                progress: message => AddChat("系统", message),
+                ct);
+
+            if (outcome == ClashVergeSetupOutcome.Installed)
+            {
+                await ApplyClashVergeSettingsAsync(ct);
+                AddChat("系统", "Clash Verge 已装好，FlClash 的订阅配置已迁移过去，FlClash 已关闭。之后会按需自动开关 VPN。");
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Error("自动安装 Clash Verge 失败", ex);
+            AddChat("系统", $"自动安装 Clash Verge 失败：{ex.Message}");
+        }
+        finally
+        {
+            _clashVergeSetupRunning = false;
+        }
+    }
+
+    private async Task ApplyClashVergeSettingsAsync(CancellationToken ct)
+    {
+        var config = ClashVergeConfigReader.Read();
+        lock (_settingsGate)
+        {
+            Settings.VpnControllerUrl = config.ControllerUrl;
+            Settings.VpnSecret = config.Secret ?? Settings.VpnSecret;
+            if (string.IsNullOrWhiteSpace(Settings.VpnGroup))
+                Settings.VpnGroup = "节点选择";
+            SaveSettings();
+        }
+
+        _clashVergeSetup.StopFlClash();
+        await _vpn.RefreshAsync(force: true, ct);
     }
 
     private void UpdateForeground(ForegroundInfo info, DateTimeOffset now)

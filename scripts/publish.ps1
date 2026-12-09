@@ -45,6 +45,15 @@ if (-not (Test-Path $exe)) {
     throw "Publish finished but $exe was not found"
 }
 
+# Bundle the Clash Verge installer so FlClash users can auto-migrate.
+$installerSource = Join-Path $root "assets\installers"
+if (Test-Path $installerSource) {
+    $installerDest = Join-Path $Output "installers"
+    New-Item -ItemType Directory -Force -Path $installerDest | Out-Null
+    Copy-Item (Join-Path $installerSource "*.exe") $installerDest -Force
+    Write-Host "Bundled installers: $(Join-Path $installerDest '*.exe')" -ForegroundColor Cyan
+}
+
 Write-Host ""
 Write-Host "Published: $exe" -ForegroundColor Green
 Write-Host "Double-click to run. Settings and logs go to %APPDATA%\Butler on first launch."
