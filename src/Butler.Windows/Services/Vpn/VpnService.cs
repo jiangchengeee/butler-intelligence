@@ -2,6 +2,7 @@ using Butler.Core.Abstractions;
 using Butler.Core.Network;
 using Butler.Core.Vpn;
 using Butler.Windows.Infrastructure;
+using Butler.Windows.Interop;
 using Butler.Windows.Models;
 
 namespace Butler.Windows.Services.Vpn;
@@ -15,7 +16,7 @@ public sealed record VpnStatus(
     string Message)
 {
     public static readonly VpnStatus NotDetected =
-        new(false, "未检测到", false, null, null, "没有识别到 Clash / v2rayN");
+        new(false, "未检测到", false, null, null, "没有识别到 FlClash / Clash / v2rayN");
 }
 
 /// <summary>VPN 门面：识别 → 状态 → 切节点 / 开关 / 网页失败自动调整。</summary>
@@ -58,6 +59,14 @@ public sealed class VpnService : IDisposable
         if (_controller is null)
         {
             Status = VpnStatus.NotDetected;
+            return Status;
+        }
+
+        if (_controller is FlClashVpnController flclash)
+        {
+            var status = flclash.GetStatus();
+            Status = new VpnStatus(
+                true, "FlClash", status.Enabled, null, status.Mode, status.Message);
             return Status;
         }
 
@@ -115,7 +124,14 @@ public sealed class VpnService : IDisposable
 
     public async Task<string> SelectFastestAsync(CancellationToken ct = default)
     {
-        if (await EnsureControllerAsync(ct) is not ClashVpnController clash)
+        var controller = await EnsureControllerAsync(ct);
+        if (controller is FlClashVpnController)
+        {
+            return "FlClash 当前未开启 external-controller，无法在这里测速切节点；"
+                   + "请在 FlClash 里切换，或在 FlClash 设置中开启外部控制后重试。";
+        }
+
+        if (controller is not ClashVpnController clash)
             return "当前 VPN 客户端不支持节点切换（仅 Clash 系）";
 
         try
@@ -138,6 +154,21 @@ public sealed class VpnService : IDisposable
 
         if (await EnsureControllerAsync(ct) is null)
             return "网页加载失败，但没有识别到可自动调整的 VPN";
+
+        if (_controller is FlClashVpnController flclash)
+        {
+            try
+            {
+                await flclash.SetEnabledAsync(true, ct);
+                await RefreshAsync(force: true, ct);
+                return "网页加载失败，已尝试开启 FlClash 系统代理；节点切换请在 FlClash 里操作。";
+            }
+            catch (Exception ex)
+            {
+                _log.Error("FlClash 自动调整失败", ex);
+                return $"FlClash 自动调整失败：{ex.Message}";
+            }
+        }
 
         try
         {
@@ -170,17 +201,57 @@ public sealed class VpnService : IDisposable
 
 public static class SystemProxyState
 {
+    private const string InternetSettings =
+        @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
     public static bool IsEnabled()
     {
         try
         {
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Internet Settings", writable: false);
+                InternetSettings, writable: false);
             return key?.GetValue("ProxyEnable") is int value && value != 0;
         }
         catch
         {
             return false;
         }
+    }
+
+    public static string? GetProxyServer()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                InternetSettings, writable: false);
+            return key?.GetValue("ProxyServer") as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static void SetEnabled(bool enabled, string proxyServer)
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+            InternetSettings, writable: true);
+        if (key is null)
+            throw new InvalidOperationException("无法写入 Internet Settings");
+
+        if (enabled)
+        {
+            key.SetValue("ProxyEnable", 1, Microsoft.Win32.RegistryValueKind.DWord);
+            key.SetValue("ProxyServer", proxyServer, Microsoft.Win32.RegistryValueKind.String);
+        }
+        else
+        {
+            key.SetValue("ProxyEnable", 0, Microsoft.Win32.RegistryValueKind.DWord);
+        }
+
+        NativeMethods.InternetSetOption(
+            IntPtr.Zero, NativeMethods.INTERNET_OPTION_SETTINGS_CHANGED, IntPtr.Zero, 0);
+        NativeMethods.InternetSetOption(
+            IntPtr.Zero, NativeMethods.INTERNET_OPTION_REFRESH, IntPtr.Zero, 0);
     }
 }

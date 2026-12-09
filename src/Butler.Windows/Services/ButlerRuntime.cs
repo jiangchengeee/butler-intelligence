@@ -95,6 +95,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             () => Settings,
             log,
             new ConfiguredVpnDetector(() => Settings, log),
+            new FlClashVpnDetector(_processes, log, settings.VpnGroup),
             new ClashVpnDetector(_processes, settings.VpnSecret, settings.VpnGroup, log),
             new V2rayNVpnDetector(_processes));
         _webMonitor = new WebStatusMonitor(new HttpWebStatusProbe(), _vpn, () => Settings, log);
@@ -129,6 +130,17 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (Settings.ApiEnabled)
             await StartApiAsync();
+
+        // 启动时立刻识别一次 VPN，避免界面先显示“未识别”再等 60 秒。
+        try
+        {
+            var vpn = await _vpn.RefreshAsync(force: true);
+            VpnStatusUpdated?.Invoke(vpn);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"启动时识别 VPN 失败：{ex.Message}");
+        }
 
         var ct = _cts.Token;
         _lastSuggestionAt = DateTimeOffset.Now;

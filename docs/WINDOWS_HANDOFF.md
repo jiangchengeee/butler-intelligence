@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 127 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 137 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -96,9 +96,11 @@
 ### 4.7 VPN ✅
 
 - `ClashVpnController`：`GET /proxies` 列节点、`PUT /proxies/{group}` 切节点、`PATCH /configs` 开关、`GET /proxies/{node}/delay` 测速；支持 `Authorization: Bearer`。
+- `FlClashVpnDetector`：识别 `FlClash` / `FlClashCore` / `FlClashHelperService` 三个真实进程；从 `%APPDATA%\com.follow\clash\shared_preferences.json` + `config.yaml` 读取 TUN、系统代理、mixed-port、external-controller。没开外部控制时返回 `FlClashVpnController`，显示“运行中 · TUN/系统代理 · 切节点请在 FlClash 里操作”，不再误报未识别。
 - `ConfiguredVpnDetector`：优先探测 `VpnControllerUrl`；`ClashVpnDetector`：按进程名 + 常见端口 9090/9097/9091/6170/9099；`V2rayNVpnDetector`：系统代理开关。
 - `WebStatusMonitor`：探测 gstatic 204，连续失败 2 次且距上次调整 ≥5 分钟才调用 `VpnAutoAdjuster`，避免抖动。
-- 已知限制：FlClash 必须开启 external-controller；v2rayN 只能开关系统代理，不能列节点。
+- 启动时立即刷新一次 VPN 状态，避免界面先显示“未识别”再等 60 秒。
+- 已知限制：FlClash 未开启 external-controller 时无法自动切节点；v2rayN 只能开关系统代理。
 
 ### 4.8 本地模型 ✅
 
@@ -187,7 +189,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 127 个测试通过。
+- [x] 137 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。

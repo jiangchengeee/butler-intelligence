@@ -245,17 +245,13 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <Grid Margin="0,12,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,12,0,0">
                                     <TextBlock Text="{Binding VpnText}" FontSize="11"
-                                               Foreground="{StaticResource SubTextBrush}" TextWrapping="Wrap"
-                                               VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Content="测速切节点" Style="{StaticResource FlatButton}"
-                                            Padding="9,4" Click="OnVpnFastest" />
-                                </Grid>
+                                               Foreground="{StaticResource SubTextBrush}" TextWrapping="Wrap" />
+                                    <Button Content="测速切节点" Style="{StaticResource FlatButton}"
+                                            Padding="9,4" HorizontalAlignment="Right" Margin="0,6,0,0"
+                                            Click="OnVpnFastest" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

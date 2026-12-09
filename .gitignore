@@ -16,3 +16,5 @@ artifacts/
 test-tmp/
 ui.png
 screen.png
+vpn-ui*.png
+butler-ui*.png

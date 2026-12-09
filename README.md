@@ -27,7 +27,7 @@
 - 系统动作：开网页、启动/关闭程序、跑 PowerShell、改电源计划/通知/音量/主题、清缓存、关机/重启/锁屏/睡眠
 - 游戏识别：切高性能电源、卸载本地模型、让出显存
 - 资源清理：结合行为记录判断「长期没用过」，按 90% 规则自动关 / 询问 / 不动
-- VPN：识别 FlClash / Clash Verge / v2rayN，Clash 系支持列节点、测速切节点、开关；网页连续失败自动调整
+- VPN：识别 FlClash（FlClash / FlClashCore / FlClashHelperService）/ Clash Verge / v2rayN；FlClash 没开 external-controller 时也会显示真实运行状态（TUN/系统代理），不再误报“未识别”；开启外部控制后支持列节点、测速切节点、开关；网页连续失败自动调整
 - 主动建议：开机自启项、长期挂着的后台程序、学习时通知没关
 - 学习助手：刷题卡住提示、视频看完自测题
 - 内嵌本地 API：桌面端和 HTTP API 共享同一个 SQLite / LLM
@@ -102,7 +102,7 @@ dotnet build Butler.sln
 dotnet test Butler.sln
 ```
 
-当前：127 个测试（核心 40 + Windows 87）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
+当前：137 个测试（核心 40 + Windows 97）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
 
 ## 架构
 
