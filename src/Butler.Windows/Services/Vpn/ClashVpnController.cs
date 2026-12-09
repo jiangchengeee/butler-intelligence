@@ -6,7 +6,7 @@ using Butler.Windows.Infrastructure;
 
 namespace Butler.Windows.Services.Vpn;
 
-public sealed record ClashStatus(string Group, string? Node, string? Mode);
+public sealed record ClashStatus(string Group, string? Node, string? Mode, bool? Tun = null);
 
 /// <summary>Clash / FlClash / Clash Verge 的本地 external-controller 客户端。</summary>
 public sealed class ClashVpnController : IVpnController, IDisposable
@@ -19,20 +19,32 @@ public sealed class ClashVpnController : IVpnController, IDisposable
     private readonly HttpClient _http;
     private readonly string _group;
     private readonly IAppLog? _log;
+    private readonly bool _manageTun;
+    private readonly int _mixedPort;
+    private readonly Action<bool, string> _setSystemProxy;
 
     public ClashVpnController(
         HttpClient http,
         string group = "PROXY",
         IAppLog? log = null,
-        string displayName = "Clash")
+        string displayName = "Clash",
+        bool manageTun = false,
+        int mixedPort = 7890,
+        Action<bool, string>? systemProxySetter = null)
     {
         _http = http;
         _group = string.IsNullOrWhiteSpace(group) ? "PROXY" : group;
         _log = log;
         DisplayName = string.IsNullOrWhiteSpace(displayName) ? "Clash" : displayName;
+        _manageTun = manageTun;
+        _mixedPort = mixedPort > 0 ? mixedPort : 7890;
+        _setSystemProxy = systemProxySetter ?? SystemProxyState.SetEnabled;
     }
 
     public string DisplayName { get; }
+
+    /// <summary>FlClash 由 Butler 直接管理 TUN 开关；普通 Clash 只切 mode。</summary>
+    public bool ManageTun => _manageTun;
 
     public static HttpClient CreateHttpClient(
         string baseUrl,
@@ -98,12 +110,38 @@ public sealed class ClashVpnController : IVpnController, IDisposable
 
     public async Task SetEnabledAsync(bool enabled, CancellationToken ct = default)
     {
-        using var response = await _http.PatchAsJsonAsync(
-            "configs",
-            new { mode = enabled ? "rule" : "direct" },
-            Json,
-            ct);
+        if (!_manageTun)
+        {
+            using var modeResponse = await _http.PatchAsJsonAsync(
+                "configs",
+                new { mode = enabled ? "rule" : "direct" },
+                Json,
+                ct);
+            modeResponse.EnsureSuccessStatusCode();
+            return;
+        }
+
+        // FlClash 的 external-controller 不控制 UI 上的 VPN 开关；
+        // 直接改 TUN 开关，同时带上 mixed-port，避免 PATCH 把端口重置为 0。
+        var payload = new Dictionary<string, object?>
+        {
+            ["tun"] = new Dictionary<string, object?>
+            {
+                ["enable"] = enabled,
+                ["device"] = "FlClash",
+                ["stack"] = "mixed",
+                ["auto-route"] = true,
+                ["auto-detect-interface"] = true,
+                ["dns-hijack"] = new[] { "any:53" }
+            },
+            ["mixed-port"] = _mixedPort
+        };
+
+        using var response = await _http.PatchAsJsonAsync("configs", payload, Json, ct);
         response.EnsureSuccessStatusCode();
+
+        // FlClash 走 TUN 时不要再叠加系统代理，两者同时开会导致 7890 端口连接被重置。
+        _setSystemProxy(false, $"127.0.0.1:{_mixedPort}");
     }
 
     public async Task<ClashStatus?> GetStatusAsync(CancellationToken ct = default)
@@ -112,6 +150,7 @@ public sealed class ClashVpnController : IVpnController, IDisposable
         var group = proxies is null ? null : FindGroup(proxies);
 
         string? mode = null;
+        bool? tun = null;
         try
         {
             using var response = await _http.GetAsync("configs", ct);
@@ -119,6 +158,7 @@ public sealed class ClashVpnController : IVpnController, IDisposable
             {
                 var config = await response.Content.ReadFromJsonAsync<ConfigsResponse>(Json, ct);
                 mode = config?.Mode;
+                tun = config?.Tun?.Enable;
             }
         }
         catch
@@ -128,7 +168,7 @@ public sealed class ClashVpnController : IVpnController, IDisposable
 
         return group is null
             ? null
-            : new ClashStatus(group.Name, group.Proxy.Now, mode);
+            : new ClashStatus(group.Name, group.Proxy.Now, mode, tun);
     }
 
     /// <summary>并发测延迟，选最低延迟的节点；全部失败返回 null。</summary>
@@ -244,5 +284,7 @@ public sealed class ClashVpnController : IVpnController, IDisposable
 
     private sealed record DelayResponse(int Delay);
 
-    private sealed record ConfigsResponse(string? Mode);
+    private sealed record ConfigsResponse(string? Mode, TunConfig? Tun);
+
+    private sealed record TunConfig(bool? Enable);
 }

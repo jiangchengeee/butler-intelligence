@@ -122,6 +122,32 @@ public class ClashVpnControllerTests
     }
 
     [Fact]
+    public async Task FlClashManageTun_EnablesTunAndKeepsMixedPort()
+    {
+        var handler = new StubHttpHandler((request, _) =>
+            (request.Method.Method, request.RequestUri!.AbsolutePath.TrimStart('/')) switch
+            {
+                ("PATCH", "configs") => new HttpResponseMessage(HttpStatusCode.NoContent),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            });
+
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        bool? proxyEnabled = null;
+        var controller = new ClashVpnController(
+            http, "PROXY", null, "FlClash", manageTun: true, mixedPort: 7890,
+            systemProxySetter: (enabled, _) => proxyEnabled = enabled);
+
+        await controller.SetEnabledAsync(true);
+
+        var patch = Assert.Single(handler.Requests.Where(r =>
+            r.Method == HttpMethod.Patch && r.Path == "configs"));
+        Assert.Contains("\"enable\":true", patch.Body);
+        Assert.Contains("\"auto-route\":true", patch.Body);
+        Assert.Contains("\"mixed-port\":7890", patch.Body);
+        Assert.False(proxyEnabled);
+    }
+
+    [Fact]
     public async Task SetEnabled_WritesDirectMode()
     {
         var (controller, handler) = Create();

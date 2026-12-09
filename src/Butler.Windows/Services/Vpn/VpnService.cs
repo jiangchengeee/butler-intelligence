@@ -81,12 +81,27 @@ public sealed class VpnService : IDisposable
                 }
                 else
                 {
-                    var enabled = !string.Equals(status.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+                    var systemProxyOn = SystemProxyState.IsEnabled();
+                    var enabled = clash.ManageTun
+                        ? status.Tun == true || systemProxyOn
+                        : !string.Equals(status.Mode, "direct", StringComparison.OrdinalIgnoreCase);
+
+                    var transport = clash.ManageTun
+                        ? status.Tun == true
+                            ? "TUN"
+                            : systemProxyOn
+                                ? "系统代理"
+                                : "未启用"
+                        : enabled
+                            ? "代理"
+                            : "直连";
+
+                    var message = enabled
+                        ? $"{clash.DisplayName} · {transport} · 节点：{status.Node ?? "未知"}（{status.Mode}）"
+                        : $"{clash.DisplayName} · {transport}";
+
                     Status = new VpnStatus(
-                        true, clash.DisplayName, enabled, status.Node, status.Mode,
-                        enabled
-                            ? $"{clash.DisplayName} · 节点：{status.Node ?? "未知"}（{status.Mode}）"
-                            : $"{clash.DisplayName} · 直连模式");
+                        true, clash.DisplayName, enabled, status.Node, status.Mode, message);
                 }
             }
             catch (Exception ex)

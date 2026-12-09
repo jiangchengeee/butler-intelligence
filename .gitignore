@@ -17,4 +17,5 @@ test-tmp/
 ui.png
 screen.png
 vpn-ui*.png
+vpn-auto*.png
 butler-ui*.png

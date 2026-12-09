@@ -53,6 +53,9 @@ public sealed class AppSettings
     public string VpnGroup { get; set; } = "PROXY";
     public bool VpnAutoAdjust { get; set; } = true;
 
+    /// <summary>离开外网站点多少分钟后自动关闭 VPN；0 表示不自动关闭。</summary>
+    public int VpnIdleDisableMinutes { get; set; } = 5;
+
     public int IdleMinutes { get; set; } = 15;
     public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.PowerSaverAndMonitorOff;
 

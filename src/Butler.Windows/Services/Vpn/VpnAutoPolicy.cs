@@ -1,0 +1,187 @@
+using System.Text.RegularExpressions;
+using Butler.Windows.Infrastructure;
+using Butler.Windows.Models;
+
+namespace Butler.Windows.Services.Vpn;
+
+/// <summary>
+/// 按需 VPN：只有前台浏览器标题命中 Google/YouTube 等外网站点时才自动开，
+/// 离开后一段时间自动关；只关 Butler 自己开的，不会关用户手动开的 VPN。
+/// 不再用 gstatic 全局探测来决定开关，避免国内网页也一直开 VPN。
+/// </summary>
+public sealed class VpnAutoPolicy
+{
+    private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "360se", "360chrome"
+    };
+
+    private static readonly (string Keyword, string Label)[] Sites =
+    {
+        ("google", "Google"),
+        ("youtube", "YouTube"),
+        ("twitter", "Twitter/X"),
+        ("facebook", "Facebook"),
+        ("instagram", "Instagram"),
+        ("telegram", "Telegram"),
+        ("whatsapp", "WhatsApp"),
+        ("netflix", "Netflix"),
+        ("spotify", "Spotify"),
+        ("openai", "OpenAI"),
+        ("chatgpt", "ChatGPT"),
+        ("github", "GitHub"),
+        ("wikipedia", "Wikipedia"),
+        ("reddit", "Reddit"),
+        ("discord", "Discord"),
+        ("twitch", "Twitch"),
+        ("steamcommunity", "Steam 社区")
+    };
+
+    private static readonly Regex BrowserSuffix = new(
+        @"\s*[-–—]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private readonly VpnService _vpn;
+    private readonly Func<AppSettings> _settings;
+    private readonly IAppLog _log;
+    private readonly Action<string> _notify;
+
+    private DateTimeOffset _lastForeignSeen = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
+    private string? _autoSite;
+    private bool _autoEnabled;
+
+    public VpnAutoPolicy(
+        VpnService vpn,
+        Func<AppSettings> settings,
+        IAppLog log,
+        Action<string> notify)
+    {
+        _vpn = vpn;
+        _settings = settings;
+        _log = log;
+        _notify = notify;
+    }
+
+    public static string? DetectSite(ForegroundInfo foreground)
+    {
+        var process = ForegroundAppClassifier.Normalize(foreground.ProcessName);
+        if (!Browsers.Contains(process))
+            return null;
+
+        var title = (foreground.WindowTitle ?? string.Empty).Trim();
+        if (title.Length == 0)
+            return null;
+
+        title = BrowserSuffix.Replace(title, string.Empty).Trim();
+
+        foreach (var (keyword, label) in Sites)
+        {
+            if (Regex.IsMatch(
+                    title,
+                    $@"(?<![A-Za-z0-9]){Regex.Escape(keyword)}(?![A-Za-z0-9])",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                return label;
+        }
+
+        return null;
+    }
+
+    /// <summary>用户明确说“打开 Google / 看 YouTube”时先开 VPN，再打开网页。</summary>
+    public async Task EnsureForTextAsync(string text, CancellationToken ct = default)
+    {
+        if (!_settings().VpnAutoAdjust || string.IsNullOrWhiteSpace(text))
+            return;
+
+        var label = Sites
+            .FirstOrDefault(site => text.Contains(site.Keyword, StringComparison.OrdinalIgnoreCase))
+            .Label;
+
+        if (label is null || _vpn.Status.Enabled)
+            return;
+
+        await EnableAsync(label, ct);
+    }
+
+    public async Task TickAsync(ForegroundInfo foreground, CancellationToken ct = default)
+    {
+        var settings = _settings();
+        if (!settings.VpnAutoAdjust)
+            return;
+
+        var site = DetectSite(foreground);
+        var now = DateTimeOffset.Now;
+        var status = _vpn.Status;
+
+        if (!status.Detected)
+        {
+            _autoEnabled = false;
+            return;
+        }
+
+        if (site is not null)
+            _lastForeignSeen = now;
+
+        if (site is null)
+        {
+            if (!status.Enabled)
+            {
+                _autoEnabled = false;
+                _autoSite = null;
+            }
+
+            if (_autoEnabled
+                && status.Enabled
+                && settings.VpnIdleDisableMinutes > 0
+                && now - _lastForeignSeen >= TimeSpan.FromMinutes(settings.VpnIdleDisableMinutes))
+            {
+                _autoEnabled = false;
+                _autoSite = null;
+                var message = await _vpn.SetEnabledAsync(false, ct);
+                if (!_vpn.Status.Enabled)
+                    _notify($"离开外网站点 {settings.VpnIdleDisableMinutes} 分钟，已自动关闭 VPN。");
+                else
+                    _log.Warn($"自动关闭 VPN 失败：{message}");
+            }
+
+            return;
+        }
+
+        if (status.Enabled)
+        {
+            if (_autoEnabled)
+                _autoSite = site;
+            return;
+        }
+
+        // 用户在这一轮外网访问里手动关过 VPN，就不要再自动打开。
+        if (string.Equals(_autoSite, site, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (now - _lastAttempt < TimeSpan.FromMinutes(1))
+            return;
+
+        await EnableAsync(site, ct);
+    }
+
+    private async Task EnableAsync(string site, CancellationToken ct)
+    {
+        _lastAttempt = DateTimeOffset.Now;
+        var message = await _vpn.SetEnabledAsync(true, ct);
+        if (_vpn.Status.Enabled)
+        {
+            _autoEnabled = true;
+            _autoSite = site;
+            _notify($"检测到 {site}，已自动开启 VPN；如果页面已经报错，刷新一下即可。");
+        }
+        else
+        {
+            _log.Warn($"自动开启 VPN 失败：{message}");
+            if (!string.Equals(_autoSite, site, StringComparison.OrdinalIgnoreCase))
+            {
+                _autoSite = site;
+                _notify($"检测到 {site}，但 FlClash 没有接受自动开启；请打开 FlClash 的 VPN 开关。");
+            }
+        }
+    }
+}

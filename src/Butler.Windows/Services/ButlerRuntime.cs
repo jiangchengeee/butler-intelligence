@@ -40,6 +40,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private readonly ProactiveSuggestionService _proactive;
     private readonly LearningAssistant _learning;
     private readonly VpnService _vpn;
+    private readonly VpnAutoPolicy _vpnPolicy;
     private readonly WebStatusMonitor _webMonitor;
 
     private readonly object _settingsGate = new();
@@ -98,6 +99,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             new ConfiguredVpnDetector(() => Settings, log),
             new ClashVpnDetector(_processes, settings.VpnSecret, settings.VpnGroup, log),
             new V2rayNVpnDetector(_processes));
+        _vpnPolicy = new VpnAutoPolicy(_vpn, () => Settings, log, message => AddChat("系统", message));
         _webMonitor = new WebStatusMonitor(new HttpWebStatusProbe(), _vpn, () => Settings, log);
         _webMonitor.Notified += message => Notify(message);
     }
@@ -241,6 +243,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var text = (input ?? string.Empty).Trim();
         if (text.Length == 0)
             return new ChatReply("说点什么吧，比如「我想打游戏」。");
+
+        // 明确提到 Google/YouTube 等外网站点时，先把 VPN 打开。
+        await _vpnPolicy.EnsureForTextAsync(text, ct);
 
         if (text.StartsWith("打开", StringComparison.Ordinal))
             return OpenCommand(text[2..].Trim());
@@ -547,6 +552,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             AppendForeground(segment);
 
         UpdateForeground(info, now);
+        await _vpnPolicy.TickAsync(info, ct);
 
         var idle = _idleDetector.GetIdleDuration();
         foreach (var learningEvent in _learning.Observe(now, info, idle))
@@ -612,7 +618,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var status = await _vpn.RefreshAsync(force: false, ct);
         VpnStatusUpdated?.Invoke(status);
 
-        if (status.Detected && Settings.VpnAutoAdjust)
+        // 只有 VPN 已经开着时才做“失败换节点”，VPN 关闭时交给按需策略决定是否开，
+        // 避免国内网页访问 gstatic 失败就误开 VPN。
+        if (status.Detected && status.Enabled && Settings.VpnAutoAdjust)
             await _webMonitor.CheckAsync(ct);
     }
 

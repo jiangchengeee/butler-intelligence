@@ -135,7 +135,9 @@ public sealed class FlClashVpnDetector : Butler.Core.Vpn.IVpnDetector
                         ClashVpnController.CreateHttpClient(config.ExternalController!, config.Secret),
                         _group,
                         _log,
-                        "FlClash");
+                        "FlClash",
+                        manageTun: true,
+                        mixedPort: config.MixedPort);
                 }
             }
             catch
