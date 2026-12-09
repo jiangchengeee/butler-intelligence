@@ -25,9 +25,13 @@ public sealed record ResourceAction(
 /// <summary>资源优化策略：推理"不需要"置信度 ≥ 阈值则自动关，否则先询问；无证据则不动作。</summary>
 public static class ResourceDecider
 {
-    public static ResourceAction Decide(string processName, ResourceType resourceType, double notNeededConfidence)
+    public static ResourceAction Decide(
+        string processName,
+        ResourceType resourceType,
+        double notNeededConfidence,
+        RiskLevel risk = RiskLevel.Medium)
     {
-        var kind = ConfidencePolicy.ShouldAutoExecute(notNeededConfidence)
+        var kind = ConfidencePolicy.ShouldAutoExecute(notNeededConfidence, risk)
             ? ResourceActionKind.AutoClose
             : notNeededConfidence > 0
                 ? ResourceActionKind.Ask
