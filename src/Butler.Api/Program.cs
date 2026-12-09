@@ -1,5 +1,6 @@
 using Butler.Core.Infrastructure;
 using Butler.Core.Models;
+using Butler.Core.Predictors;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -17,4 +18,18 @@ app.MapPost("/events", (BehaviorEvent evt) =>
 
 app.MapGet("/events", () => Results.Ok(store.GetAll()));
 
+app.MapPost("/predict", (PredictRequest request) =>
+{
+    var symbols = store.GetAll().Select(e => e.ActionType).ToList();
+    var predictor = new NGramPredictor(2);
+    predictor.Train(symbols);
+
+    var result = predictor.Predict(request.Recent);
+    return result is null
+        ? Results.NotFound(new { reason = "insufficient data or unknown context" })
+        : Results.Ok(result);
+});
+
 app.Run();
+
+public sealed record PredictRequest(IReadOnlyList<string> Recent);
