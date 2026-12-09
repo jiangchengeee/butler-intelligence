@@ -1,0 +1,17 @@
+#!/bin/sh
+# 拒绝把 >1MB 的二进制文件提交进仓库（图标/截图等图片除外）。
+# 启用方式：git config core.hooksPath .githooks
+LIMIT=1048576
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+  size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
+  if [ "$size" -gt "$LIMIT" ]; then
+    case "$f" in
+      *.png|*.jpg|*.jpeg|*.gif|*.ico|*.webp|*.svg) continue ;;
+    esac
+    echo ""
+    echo "ERROR: $f is $size bytes (>1MB)."
+    echo "Binaries must go to Releases / on-demand download, not into git."
+    exit 1
+  fi
+done
+exit 0
