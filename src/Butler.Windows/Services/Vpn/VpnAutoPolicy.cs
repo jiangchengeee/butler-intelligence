@@ -77,6 +77,36 @@ public sealed class VpnAutoPolicy
     public static bool IsBrowserProcess(string? process) =>
         BrowserProcesses.Contains(ForegroundAppClassifier.Normalize(process));
 
+    /// <summary>直连探测域名（绕过系统代理）；60 秒缓存结果。</summary>
+    private async Task<bool> ProbeDirectAsync(string domain, CancellationToken ct)
+    {
+        lock (_directProbeCache)
+        {
+            if (_directProbeCache.TryGetValue(domain, out var cached)
+                && DateTimeOffset.Now - cached.At < TimeSpan.FromSeconds(60))
+                return cached.Reachable;
+        }
+
+        var reachable = false;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Head, $"https://{domain}/");
+            request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+            using var response = await DirectHttp.SendAsync(
+                request, HttpCompletionOption.ResponseHeadersRead, ct);
+            reachable = true;
+        }
+        catch
+        {
+            reachable = false;
+        }
+
+        lock (_directProbeCache)
+            _directProbeCache[domain] = (DateTimeOffset.Now, reachable);
+
+        return reachable;
+    }
+
     private readonly VpnService _vpn;
     private readonly Func<AppSettings> _settings;
     private readonly IAppLog _log;
@@ -88,9 +118,18 @@ public sealed class VpnAutoPolicy
     private DateTimeOffset _lastHealthCheck = DateTimeOffset.MinValue;
     private DateTimeOffset _lastFastestAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBlockedOpen = DateTimeOffset.MinValue;
-    private string? _bareDomainTitle;
-    private DateTimeOffset _bareDomainSince = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastBlockedRotate = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, (DateTimeOffset At, bool Reachable)> _directProbeCache = new();
     private string? _lastFastestSite;
+
+    private static readonly HttpClient DirectHttp = new(new System.Net.Http.SocketsHttpHandler
+    {
+        UseProxy = false,
+        ConnectTimeout = TimeSpan.FromSeconds(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(4)
+    };
     private string? _lastSite;
     private string? _autoSite;
     private bool _autoEnabled;
@@ -231,37 +270,35 @@ public sealed class VpnAutoPolicy
 
             if (IsBrowserProcess(foreground.ProcessName) && (blockedNow || bare is not null))
             {
+                // 标题卡在裸域名时，先直接探测这个域名（不走代理）：
+                // 直连能通 = 只是加载慢，不开 VPN；直连不通 = 被墙，马上开。
+                // 探测缓存 60 秒，避免慢页面反复探测。整个过程约 3~6 秒，不用等 25 秒。
                 if (!blockedNow && bare is not null)
                 {
-                    if (!string.Equals(_bareDomainTitle, bare, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _bareDomainTitle = bare;
-                        _bareDomainSince = now;
+                    var reachable = await ProbeDirectAsync(bare, ct);
+                    if (reachable)
                         return;
-                    }
-
-                    if (now - _bareDomainSince < TimeSpan.FromSeconds(20))
-                        return; // 可能只是加载慢，再等等。
                 }
 
-                _bareDomainTitle = null;
-
-                if (now - _lastBlockedOpen >= TimeSpan.FromMinutes(3))
+                if (status.Enabled)
+                {
+                    // VPN 已开但页面仍打不开：换个区域节点（香港/新加坡/美国/台湾优先）再刷新。
+                    if (now - _lastBlockedRotate >= TimeSpan.FromSeconds(40))
+                    {
+                        _lastBlockedRotate = now;
+                        _lastForeignSeen = now; // 别在恢复期间被空闲策略关掉
+                        var region = await _vpn.SelectRegionNodeAsync(ct);
+                        _notify($"页面仍打不开，{region}。已自动刷新页面。");
+                        _refreshBrowser?.Invoke();
+                    }
+                }
+                else if (now - _lastBlockedOpen >= TimeSpan.FromMinutes(3))
                 {
                     _lastBlockedOpen = now;
-                    if (status.Enabled)
-                    {
-                        var fastest = await _vpn.SelectFastestAsync(ct);
-                        if (!string.IsNullOrWhiteSpace(fastest))
-                        {
-                            _notify($"页面仍打不开，{fastest}。已自动刷新页面。");
-                            _refreshBrowser?.Invoke();
-                        }
-                    }
-                    else
                     {
                         _autoEnabled = true;
                         _manualOverride = false;
+                        _lastForeignSeen = DateTimeOffset.Now; // 刚刚为它开的，给足 5 分钟空闲窗口
                         var message = await _vpn.SetEnabledAsync(true, ct);
                         if (_vpn.Status.Enabled)
                         {
@@ -283,8 +320,6 @@ public sealed class VpnAutoPolicy
 
                 return;
             }
-
-            _bareDomainTitle = null;
 
             // 用户手动开/关过 VPN：不接管、不自动关，尊重手动选择。
             if (_manualOverride)

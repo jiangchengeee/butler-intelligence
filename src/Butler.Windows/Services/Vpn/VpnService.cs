@@ -259,6 +259,49 @@ public sealed class VpnService : IDisposable
         }
     }
 
+    /// <summary>选一个和当前不同区域的节点（香港/新加坡/美国/台湾优先），用于页面仍打不开时换个出口。</summary>
+    public async Task<string> SelectRegionNodeAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (await EnsureControllerAsync(ct) is not ClashVpnController clash)
+                return "当前 VPN 客户端不支持节点切换（仅 Clash 系）";
+
+            var nodes = await clash.ListNodesAsync(ct);
+            var current = (await clash.GetStatusAsync(ct))?.Node;
+            string? picked = null;
+
+            foreach (var region in new[] { "香港", "新加坡", "美国", "台湾" })
+            {
+                picked = nodes.FirstOrDefault(n =>
+                    n.Contains(region, StringComparison.Ordinal)
+                    && !string.Equals(n, current, StringComparison.OrdinalIgnoreCase));
+                if (picked is not null)
+                    break;
+            }
+
+            picked ??= nodes.FirstOrDefault(n =>
+                !string.Equals(n, current, StringComparison.OrdinalIgnoreCase));
+
+            if (picked is null)
+                return "没有找到可切换的节点";
+
+            await clash.SelectNodeAsync(_settings().VpnGroup, picked, ct);
+            await RefreshCoreAsync(force: true, ct);
+            return $"已切换区域节点：{picked}";
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"切换区域节点失败：{ex.Message}");
+            return $"切换区域节点失败：{ex.Message}";
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>VPN 已开启时检查当前节点延迟；过高或测不通就切到最低延迟节点。</summary>
     public async Task<string?> EnsureHealthyAsync(CancellationToken ct = default)
     {
