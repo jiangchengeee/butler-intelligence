@@ -1,4 +1,5 @@
 using Butler.Core.Infrastructure;
+using Butler.Core.Mining;
 using Butler.Core.Models;
 using Butler.Core.Predictors;
 using Butler.Core.Services;
@@ -18,6 +19,8 @@ app.MapPost("/events", (BehaviorEvent evt) =>
 });
 
 app.MapGet("/events", () => Results.Ok(store.GetAll()));
+
+app.MapGet("/mine", () => Results.Ok(new BehaviorMiner().Mine(store.GetAll())));
 
 app.MapPost("/predict", (PredictRequest request) =>
 {
