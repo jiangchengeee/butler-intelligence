@@ -1,3 +1,5 @@
+using Butler.Core.Policy;
+
 namespace Butler.Core.Optimization;
 
 public enum ResourceActionKind
@@ -23,11 +25,9 @@ public sealed record ResourceAction(
 /// <summary>资源优化策略：推理"不需要"置信度 ≥ 阈值则自动关，否则先询问；无证据则不动作。</summary>
 public static class ResourceDecider
 {
-    public const double AutoCloseThreshold = 0.9;
-
     public static ResourceAction Decide(string processName, ResourceType resourceType, double notNeededConfidence)
     {
-        var kind = notNeededConfidence >= AutoCloseThreshold
+        var kind = ConfidencePolicy.ShouldAutoExecute(notNeededConfidence)
             ? ResourceActionKind.AutoClose
             : notNeededConfidence > 0
                 ? ResourceActionKind.Ask
