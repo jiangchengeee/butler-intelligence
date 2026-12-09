@@ -17,7 +17,8 @@ if (builder.Configuration["Ollama:Enabled"] != "false")
 {
     var ollamaUrl = builder.Configuration["Ollama:BaseUrl"] ?? "http://localhost:11434";
     var ollamaModel = builder.Configuration["Ollama:Model"] ?? "qwen2.5:3b";
-    providers.Add(OllamaLLMProvider.Create(ollamaUrl, ollamaModel));
+    var ollamaKeepAlive = builder.Configuration["Ollama:KeepAlive"] ?? "5m";
+    providers.Add(OllamaLLMProvider.Create(ollamaUrl, ollamaModel, ollamaKeepAlive));
 }
 
 var deepseekKey = builder.Configuration["DeepSeek:ApiKey"]
