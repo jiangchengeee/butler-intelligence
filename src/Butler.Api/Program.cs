@@ -20,7 +20,8 @@ app.MapPost("/events", (BehaviorEvent evt) =>
 
 app.MapGet("/events", () => Results.Ok(store.GetAll()));
 
-app.MapGet("/mine", () => Results.Ok(new BehaviorMiner().Mine(store.GetAll())));
+app.MapGet("/mine", () => Results.Ok(
+    new BehaviorMiner(minEvents: 2, minConfidence: 0.5).Mine(store.GetAll())));
 
 app.MapPost("/predict", (PredictRequest request) =>
 {

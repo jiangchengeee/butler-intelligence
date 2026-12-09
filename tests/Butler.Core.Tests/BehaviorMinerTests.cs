@@ -46,6 +46,22 @@ public class BehaviorMinerTests
         Assert.Empty(result);
     }
 
+    [Fact]
+    public void FiltersOut_LowConfidence()
+    {
+        var events = new[]
+        {
+            Ev(19, 30, "open_url", "Steam", 500),
+            Ev(19, 31, "launch_app", "Steam", 500),
+            Ev(19, 32, "set_system", "Steam", 500),
+            Ev(19, 33, "clean_cache", "Steam", 500)
+        };
+
+        var result = new BehaviorMiner(minEvents: 2, minConfidence: 0.6).Mine(events);
+
+        Assert.Empty(result);
+    }
+
     private static BehaviorEvent Ev(int hour, int minute, string action, string app, long duration) =>
         new(new DateTimeOffset(2026, 12, 9, hour, minute, 0, TimeSpan.Zero), "game", action, "x", app, duration);
 }

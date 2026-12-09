@@ -6,8 +6,13 @@ namespace Butler.Core.Mining;
 public sealed class BehaviorMiner
 {
     private readonly int _minEvents;
+    private readonly double _minConfidence;
 
-    public BehaviorMiner(int minEvents = 2) => _minEvents = minEvents;
+    public BehaviorMiner(int minEvents = 2, double minConfidence = 0.0)
+    {
+        _minEvents = minEvents;
+        _minConfidence = minConfidence;
+    }
 
     public IReadOnlyList<CandidateState> Mine(IEnumerable<BehaviorEvent> events)
     {
@@ -39,6 +44,10 @@ public sealed class BehaviorMiner
                 continue;
 
             var top = bucket.Actions.OrderByDescending(kv => kv.Value).First();
+            var topRatio = (double)top.Value / bucket.Count;
+            if (topRatio < _minConfidence)
+                continue;
+
             result.Add(new CandidateState(
                 Name: $"{TimeSlotName(hour)} · {app}",
                 TimeSlot: $"{hour:D2}:00",
@@ -46,7 +55,8 @@ public sealed class BehaviorMiner
                 TopAction: top.Key,
                 EventCount: bucket.Count,
                 TotalDurationMs: bucket.DurationMs,
-                TopActionRatio: (double)top.Value / bucket.Count,
+                TopActionRatio: topRatio,
+                Confidence: topRatio,
                 TypicalSequence: MostFrequentBigram(bucket.OrderedActions)));
         }
 

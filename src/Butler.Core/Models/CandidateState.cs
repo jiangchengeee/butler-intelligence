@@ -9,4 +9,5 @@ public sealed record CandidateState(
     int EventCount,
     long TotalDurationMs,
     double TopActionRatio,
+    double Confidence,
     IReadOnlyList<string> TypicalSequence);
