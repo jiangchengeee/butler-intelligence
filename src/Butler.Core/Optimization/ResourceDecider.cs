@@ -1,0 +1,32 @@
+namespace Butler.Core.Optimization;
+
+public enum ResourceActionKind
+{
+    AutoClose,
+    Ask,
+    Ignore
+}
+
+/// <summary>对某个后台进程的资源优化决策。</summary>
+public sealed record ResourceAction(
+    string ProcessName,
+    string ResourceType,
+    double NotNeededConfidence,
+    ResourceActionKind Kind);
+
+/// <summary>资源优化策略：推理"不需要"置信度 ≥ 阈值则自动关，否则先询问；无证据则不动作。</summary>
+public static class ResourceDecider
+{
+    public const double AutoCloseThreshold = 0.9;
+
+    public static ResourceAction Decide(string processName, string resourceType, double notNeededConfidence)
+    {
+        var kind = notNeededConfidence >= AutoCloseThreshold
+            ? ResourceActionKind.AutoClose
+            : notNeededConfidence > 0
+                ? ResourceActionKind.Ask
+                : ResourceActionKind.Ignore;
+
+        return new ResourceAction(processName, resourceType, notNeededConfidence, kind);
+    }
+}
