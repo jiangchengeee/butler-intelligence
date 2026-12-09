@@ -55,6 +55,12 @@ app.MapGet("/events", () => Results.Ok(store.GetAll()));
 app.MapGet("/mine", () => Results.Ok(
     new BehaviorMiner(minEvents: 2, minConfidence: 0.5).Mine(store.GetAll())));
 
+app.MapGet("/sessions", (int? minutes) =>
+{
+    var segmenter = new SessionSegmenter(TimeSpan.FromMinutes(minutes ?? 30));
+    return Results.Ok(segmenter.Segment(store.GetAll()));
+});
+
 app.MapPost("/predict", (PredictRequest request) =>
 {
     var symbols = store.GetAll().Select(e => e.ActionType).ToList();
