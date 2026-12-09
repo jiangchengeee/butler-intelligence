@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Butler.Windows.Infrastructure;
 using Butler.Windows.Models;
+using Butler.Windows.Services.Vpn;
 
 namespace Butler.Windows.Services;
 
@@ -144,7 +145,10 @@ public sealed class LocalModelSetupService
                 try
                 {
                     progress?.Invoke($"正在下载本地模型 {model}（约 2GB，视网速几分钟）…");
-                    if (!await PullModelAsync(exe, model, progress, ct))
+                    var ok = await PullModelAsync(exe, model, progress, ct);
+                    if (!ok)
+                        ok = await PullWithProxiedServerAsync(exe, model, progress, ct);
+                    if (!ok)
                         return $"下载模型 {model} 失败，请稍后重试";
                 }
                 finally
@@ -196,20 +200,61 @@ public sealed class LocalModelSetupService
         }
     }
 
-    private static void StartServe(string exe)
+    private static void StartServe(string exe, bool withProxy = false)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(exe, "serve")
+            var psi = new ProcessStartInfo(exe, "serve")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true
-            })?.Dispose();
+            };
+
+            if (withProxy)
+            {
+                // registry / R2 直连经常被重置；本机有 Clash Verge 时让 serve 走代理。
+                try
+                {
+                    var clash = ClashVergeConfigReader.Read();
+                    if (clash.MixedPort > 0)
+                    {
+                        var proxy = $"http://127.0.0.1:{clash.MixedPort}";
+                        psi.EnvironmentVariables["HTTPS_PROXY"] = proxy;
+                        psi.EnvironmentVariables["HTTP_PROXY"] = proxy;
+                        psi.EnvironmentVariables["ALL_PROXY"] = proxy;
+                    }
+                }
+                catch
+                {
+                    // 读不到配置就不设。
+                }
+            }
+
+            Process.Start(psi)?.Dispose();
         }
         catch
         {
             // 已经由 Ollama 桌面应用托管服务。
         }
+    }
+
+    /// <summary>直连下载失败时，用代理环境变量重启 serve 再拉一次。</summary>
+    private async Task<bool> PullWithProxiedServerAsync(
+        string exe, string model, Action<string>? progress, CancellationToken ct)
+    {
+        foreach (var p in Process.GetProcessesByName("ollama")
+                     .Concat(Process.GetProcessesByName("ollama app")))
+        {
+            try { p.Kill(); } catch { }
+        }
+
+        await Task.Delay(1500, ct);
+        StartServe(exe, withProxy: true);
+        for (var i = 0; i < 40 && !await IsServerUpAsync(ct); i++)
+            await Task.Delay(500, ct);
+
+        progress?.Invoke("直连下载失败，已用代理重启 Ollama 服务重试…");
+        return await PullModelAsync(exe, model, progress, ct);
     }
 
     private async Task<bool> IsServerUpAsync(CancellationToken ct)
@@ -266,6 +311,27 @@ public sealed class LocalModelSetupService
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+
+            // registry.ollama.ai 直连经常不通；本机有 Clash Verge 时给 pull 挂上代理，
+            // 用户自己配置过 HTTPS_PROXY 则尊重用户设置。
+            try
+            {
+                if (string.IsNullOrEmpty(psi.EnvironmentVariables["HTTPS_PROXY"]))
+                {
+                    var clash = ClashVergeConfigReader.Read();
+                    if (clash.MixedPort > 0)
+                    {
+                        var proxy = $"http://127.0.0.1:{clash.MixedPort}";
+                        psi.EnvironmentVariables["HTTPS_PROXY"] = proxy;
+                        psi.EnvironmentVariables["HTTP_PROXY"] = proxy;
+                        psi.EnvironmentVariables["ALL_PROXY"] = proxy;
+                    }
+                }
+            }
+            catch
+            {
+                // 读不到 Clash 配置就直连。
+            }
 
             using var process = Process.Start(psi);
             if (process is null)
