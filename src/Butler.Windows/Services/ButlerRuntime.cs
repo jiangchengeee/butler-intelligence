@@ -1180,7 +1180,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             .Any(word => text.Contains(word, StringComparison.Ordinal));
 
     private static bool IsSelfIntroQuestion(string text) =>
-        new[] { "你是谁", "你是什么", "你能干", "你能做", "你会什么", "介绍一下", "怎么用", "有什么功能" }
+        new[] { "你是谁", "你是什么", "你能干", "你能做", "你会什么", "介绍一下你", "怎么用", "有什么功能" }
             .Any(word => text.Contains(word, StringComparison.Ordinal))
         || text.Trim().Equals("帮助", StringComparison.Ordinal);
 

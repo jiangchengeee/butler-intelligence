@@ -167,6 +167,19 @@ public sealed class ClashVergeSetupService
             controllerOk = await WaitControllerAsync(ct);
         }
 
+        // 刚装完的前几分钟，Clash Verge 的首次初始化偶尔还会把 profiles.yaml
+        // 刷回空模板；让它多跑一会儿（初始化完成）再优雅重启一次，实测可收敛。
+        if (!controllerOk)
+        {
+            progress?.Invoke("Clash Verge 正在完成首次初始化，稍后再确认一次…");
+            await Task.Delay(TimeSpan.FromSeconds(30), ct);
+            StopApp();
+            RewriteProfilesYaml();
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            StartApp();
+            controllerOk = await WaitControllerAsync(ct);
+        }
+
         progress?.Invoke(controllerOk
             ? "Clash Verge 已启动，外部控制端口已就绪。"
             : "Clash Verge 已启动；外部控制端口稍后再确认。");
@@ -315,7 +328,7 @@ public sealed class ClashVergeSetupService
 
     private async Task<bool> WaitControllerAsync(CancellationToken ct)
     {
-        for (var i = 0; i < 15; i++)
+        for (var i = 0; i < 22; i++)
         {
             await Task.Delay(TimeSpan.FromSeconds(2), ct);
             var config = ClashVergeConfigReader.Read(Path.Combine(_paths.DataDir, "clash-verge.yaml"));
