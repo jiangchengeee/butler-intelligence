@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Butler.Windows.Infrastructure;
 
 namespace Butler.Windows.Services.Vpn;
@@ -16,6 +17,8 @@ public sealed class ClashVergeSetupService
 
     private readonly IAppLog _log;
     private readonly ClashVergeSetupPaths _paths;
+    private string? _migratedUid;
+    private string? _migratedFileName;
 
     public ClashVergeSetupService(IAppLog log, ClashVergeSetupPaths? paths = null)
     {
@@ -110,13 +113,19 @@ public sealed class ClashVergeSetupService
         }
 
         progress?.Invoke($"正在安装 Clash Verge {Version}，弹出 UAC 授权框时请点「是」…");
-        if (!StartSilentInstall(installer))
+        var installerProcess = StartSilentInstall(installer);
+        if (installerProcess is null)
         {
             progress?.Invoke("安装没有完成：可能取消了 UAC 授权。");
             return ClashVergeSetupOutcome.Failed;
         }
 
-        for (var i = 0; i < 90 && !IsInstalled(); i++)
+        // 必须等安装器退出：exe 文件在安装中途就会出现，但它还在被写入，
+        // 急着启动会报“另一个程序正在使用此文件”。
+        await Task.Run(() => installerProcess.WaitForExit(240000), ct);
+        try { installerProcess.Dispose(); } catch { /* 已退出 */ }
+
+        for (var i = 0; i < 30 && !IsInstalled(); i++)
         {
             if (ct.IsCancellationRequested)
                 return ClashVergeSetupOutcome.Failed;
@@ -130,13 +139,34 @@ public sealed class ClashVergeSetupService
         }
 
         progress?.Invoke("安装完成，正在把 FlClash 的订阅配置迁移过去…");
-        MigrateFlClashProfile();
         WriteVergeConfig();
+        MigrateFlClashProfile();
 
         progress?.Invoke("正在启动 Clash Verge…");
         StartApp();
 
-        var controllerOk = await WaitControllerAsync(ct);
+        // Clash Verge 第一次启动会初始化自己的配置目录，并会把我们预写的
+        // profiles.yaml 覆盖成空模板；等它初始化完再优雅退出、重写、重启生效。
+        await Task.Delay(TimeSpan.FromSeconds(6), ct);
+        StopApp();
+        RewriteProfilesYaml();
+
+        // 刚装好的头一两次启动偶尔还会把 profiles.yaml 再刷成空模板，
+        // 所以按“启动 → 校验 ≥20 个节点 → 失败就退出重写重启”最多试 3 次，直到收敛。
+        var controllerOk = false;
+        for (var attempt = 0; attempt < 3 && !controllerOk; attempt++)
+        {
+            if (attempt > 0)
+            {
+                StopApp();
+                RewriteProfilesYaml();
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            }
+
+            StartApp();
+            controllerOk = await WaitControllerAsync(ct);
+        }
+
         progress?.Invoke(controllerOk
             ? "Clash Verge 已启动，外部控制端口已就绪。"
             : "Clash Verge 已启动；外部控制端口稍后再确认。");
@@ -163,8 +193,46 @@ public sealed class ClashVergeSetupService
 
         File.Copy(source, target, overwrite: true);
         WriteProfilesYaml(profilesDir, uid, fileName);
+        _migratedUid = uid;
+        _migratedFileName = fileName;
         _log.Info($"FlClash 配置已迁移为 Clash Verge local 配置：{uid}");
         return true;
+    }
+
+    /// <summary>Clash Verge 首次启动会把 profiles.yaml 重置，这里按已迁移的 uid 重写。</summary>
+    public bool RewriteProfilesYaml()
+    {
+        if (string.IsNullOrWhiteSpace(_migratedUid) || string.IsNullOrWhiteSpace(_migratedFileName))
+            return false;
+
+        WriteProfilesYaml(Path.Combine(_paths.DataDir, "profiles"), _migratedUid, _migratedFileName);
+        _log.Info($"Clash Verge profiles.yaml 已按 {_migratedUid} 重写");
+        return true;
+    }
+
+    public void StopApp()
+    {
+        foreach (var p in Process.GetProcessesByName("clash-verge").Concat(Process.GetProcessesByName("verge-mihomo")))
+        {
+            try { if (!p.HasExited) p.CloseMainWindow(); } catch { }
+        }
+
+        // 等它自己退出：Clash Verge 退出时会把当前状态写回 profiles.yaml，
+        // 只有它写完之后我们再写，重写的结果才能保住。
+        for (var i = 0; i < 40; i++)
+        {
+            var alive = Process.GetProcessesByName("clash-verge")
+                .Concat(Process.GetProcessesByName("verge-mihomo"))
+                .Any(p => !p.HasExited);
+            if (!alive)
+                break;
+            Thread.Sleep(250);
+        }
+
+        foreach (var p in Process.GetProcessesByName("clash-verge").Concat(Process.GetProcessesByName("verge-mihomo")))
+        {
+            try { if (!p.HasExited) p.Kill(); } catch { }
+        }
     }
 
     public void WriteVergeConfig()
@@ -190,13 +258,19 @@ public sealed class ClashVergeSetupService
         if (exe is null)
             return;
 
-        try
+        // 安装器刚退出时文件可能还没完全释放，重试几次。
+        for (var attempt = 0; attempt < 5; attempt++)
         {
-            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true })?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            _log.Warn($"启动 Clash Verge 失败：{ex.Message}");
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true })?.Dispose();
+                return;
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"启动 Clash Verge 失败（第 {attempt + 1} 次）：{ex.Message}");
+                Thread.Sleep(1500);
+            }
         }
     }
 
@@ -241,7 +315,7 @@ public sealed class ClashVergeSetupService
 
     private async Task<bool> WaitControllerAsync(CancellationToken ct)
     {
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < 15; i++)
         {
             await Task.Delay(TimeSpan.FromSeconds(2), ct);
             var config = ClashVergeConfigReader.Read(Path.Combine(_paths.DataDir, "clash-verge.yaml"));
@@ -249,8 +323,20 @@ public sealed class ClashVergeSetupService
             {
                 using var probe = ClashVpnController.CreateHttpClient(config.ControllerUrl, config.Secret);
                 probe.Timeout = TimeSpan.FromMilliseconds(1500);
-                using var response = await probe.GetAsync("version", ct);
-                if (response.IsSuccessStatusCode)
+                using var version = await probe.GetAsync("version", ct);
+                if (!version.IsSuccessStatusCode)
+                    continue;
+
+                // 光有 /version 不够：确认迁移的订阅（几十个节点组）真的被核心加载了。
+                using var proxies = await probe.GetAsync("proxies", ct);
+                if (!proxies.IsSuccessStatusCode)
+                    continue;
+
+                using var doc = JsonDocument.Parse(await proxies.Content.ReadAsStringAsync(ct));
+                var count = doc.RootElement.TryGetProperty("proxies", out var root)
+                    ? root.EnumerateObject().Count()
+                    : 0;
+                if (count >= 20)
                     return true;
             }
             catch
@@ -309,22 +395,21 @@ public sealed class ClashVergeSetupService
         File.WriteAllText(Path.Combine(profilesDir, "profiles.yaml"), builder.ToString(), new UTF8Encoding(false));
     }
 
-    private bool StartSilentInstall(string installer)
+    private Process? StartSilentInstall(string installer)
     {
         try
         {
-            Process.Start(new ProcessStartInfo(installer)
+            return Process.Start(new ProcessStartInfo(installer)
             {
                 Arguments = "/S",
                 UseShellExecute = true,
                 Verb = "runas"
-            })?.Dispose();
-            return true;
+            });
         }
         catch (Exception ex)
         {
             _log.Error($"启动 Clash Verge 安装器失败：{ex.Message}");
-            return false;
+            return null;
         }
     }
 
