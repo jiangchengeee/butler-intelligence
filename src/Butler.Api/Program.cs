@@ -11,24 +11,36 @@ var app = builder.Build();
 var dbPath = builder.Configuration["DbPath"] ?? "butler.db";
 using var store = new SqliteEventStore($"Data Source={dbPath}");
 
-var providers = new List<ILLMProvider>();
-
+OllamaLLMProvider? ollama = null;
 if (builder.Configuration["Ollama:Enabled"] != "false")
 {
     var ollamaUrl = builder.Configuration["Ollama:BaseUrl"] ?? "http://localhost:11434";
     var ollamaModel = builder.Configuration["Ollama:Model"] ?? "qwen2.5:3b";
     var ollamaKeepAlive = builder.Configuration["Ollama:KeepAlive"] ?? "5m";
-    providers.Add(OllamaLLMProvider.Create(ollamaUrl, ollamaModel, ollamaKeepAlive));
+    ollama = OllamaLLMProvider.Create(ollamaUrl, ollamaModel, ollamaKeepAlive);
 }
 
+DeepSeekLLMProvider? deepseek = null;
 var deepseekKey = builder.Configuration["DeepSeek:ApiKey"]
     ?? Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY");
 if (!string.IsNullOrWhiteSpace(deepseekKey))
-    providers.Add(DeepSeekLLMProvider.Create(deepseekKey));
+    deepseek = DeepSeekLLMProvider.Create(deepseekKey);
 
-providers.Add(new NullLLMProvider());
+var nullProvider = new NullLLMProvider();
 
-ILLMProvider llm = new FallbackLLMProvider(providers.ToArray());
+var localChain = new FallbackLLMProvider(
+    new ILLMProvider?[] { ollama, deepseek, nullProvider }
+        .Where(p => p is not null)
+        .Cast<ILLMProvider>()
+        .ToArray());
+var apiChain = new FallbackLLMProvider(
+    new ILLMProvider?[] { deepseek, nullProvider }
+        .Where(p => p is not null)
+        .Cast<ILLMProvider>()
+        .ToArray());
+
+var gamingAware = new GamingAwareLLMProvider(localChain, apiChain, ollama);
+ILLMProvider llm = gamingAware;
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
@@ -72,7 +84,14 @@ app.MapPost("/name", async (CandidateState candidate) =>
         : Results.Ok(new { name });
 });
 
+app.MapPost("/gaming", (GamingRequest request) =>
+{
+    gamingAware.IsGaming = request.Gaming;
+    return Results.Ok(new { gaming = gamingAware.IsGaming });
+});
+
 app.Run();
 
 public sealed record PredictRequest(IReadOnlyList<string> Recent);
 public sealed record IntentRequest(string Input, IReadOnlyList<State> States);
+public sealed record GamingRequest(bool Gaming);
