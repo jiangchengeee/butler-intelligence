@@ -89,6 +89,7 @@
   - `PUT /proxies/{group}` 切节点，`PATCH /configs` 切模式。
   - 关闭：切直连或停系统代理 / TUN。
 - 注意：本机 FlClash 的 `external-controller` 当前为空，需在 FlClash 设置里开启并设端口（如 `127.0.0.1:9090`）和密钥。
+- 网页加载失败自动调整：实现 `IWebStatusDetector`（浏览器插件 / 网络探测），失败时调核心 `VpnAutoAdjuster` 切节点，并在悬浮窗提示用户。
 
 ### 4.8 本地模型（Ollama）
 
