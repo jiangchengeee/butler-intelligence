@@ -4,6 +4,8 @@ namespace Butler.Core.Models;
 public sealed record CandidateState(
     string Name,
     string TimeSlot,
+    string ForegroundApp,
     string TopAction,
     int EventCount,
+    long TotalDurationMs,
     double TopActionRatio);

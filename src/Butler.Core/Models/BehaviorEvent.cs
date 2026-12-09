@@ -5,4 +5,6 @@ public sealed record BehaviorEvent(
     DateTimeOffset Timestamp,
     string StateId,
     string ActionType,
-    string Payload);
+    string Payload,
+    string? ForegroundApp = null,
+    long DurationMs = 0);

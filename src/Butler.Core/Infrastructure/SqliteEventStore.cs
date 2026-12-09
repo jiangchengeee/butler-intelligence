@@ -25,23 +25,53 @@ public sealed class SqliteEventStore : IEventStore, IDisposable
                 timestamp TEXT NOT NULL,
                 state_id TEXT NOT NULL,
                 action_type TEXT NOT NULL,
-                payload TEXT NULL
+                payload TEXT NULL,
+                foreground_app TEXT NULL,
+                duration_ms INTEGER NULL
             );
             """;
         cmd.ExecuteNonQuery();
+
+        EnsureColumn("foreground_app", "TEXT NULL");
+        EnsureColumn("duration_ms", "INTEGER NULL");
+    }
+
+    private void EnsureColumn(string name, string declaration)
+    {
+        var existing = new HashSet<string>();
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.CommandText = "PRAGMA table_info(behavior_events);";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                existing.Add(reader.GetString(1));
+        }
+
+        if (existing.Contains(name))
+            return;
+
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.CommandText = $"ALTER TABLE behavior_events ADD COLUMN {name} {declaration};";
+            cmd.ExecuteNonQuery();
+        }
     }
 
     public void Append(BehaviorEvent evt)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO behavior_events (timestamp, state_id, action_type, payload)
-            VALUES ($timestamp, $state_id, $action_type, $payload);
+            INSERT INTO behavior_events
+                (timestamp, state_id, action_type, payload, foreground_app, duration_ms)
+            VALUES
+                ($timestamp, $state_id, $action_type, $payload, $foreground_app, $duration_ms);
             """;
         cmd.Parameters.AddWithValue("$timestamp", evt.Timestamp.ToString("O"));
         cmd.Parameters.AddWithValue("$state_id", evt.StateId);
         cmd.Parameters.AddWithValue("$action_type", evt.ActionType);
         cmd.Parameters.AddWithValue("$payload", (object?)evt.Payload ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$foreground_app", (object?)evt.ForegroundApp ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$duration_ms", evt.DurationMs);
         cmd.ExecuteNonQuery();
     }
 
@@ -50,7 +80,7 @@ public sealed class SqliteEventStore : IEventStore, IDisposable
         var events = new List<BehaviorEvent>();
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT timestamp, state_id, action_type, payload
+            SELECT timestamp, state_id, action_type, payload, foreground_app, duration_ms
             FROM behavior_events
             ORDER BY id;
             """;
@@ -61,7 +91,9 @@ public sealed class SqliteEventStore : IEventStore, IDisposable
                 DateTimeOffset.Parse(reader.GetString(0)),
                 reader.GetString(1),
                 reader.GetString(2),
-                reader.IsDBNull(3) ? string.Empty : reader.GetString(3)));
+                reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                reader.IsDBNull(5) ? 0L : reader.GetInt64(5)));
         }
         return events;
     }

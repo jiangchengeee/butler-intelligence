@@ -7,41 +7,42 @@ namespace Butler.Core.Tests;
 public class BehaviorMinerTests
 {
     [Fact]
-    public void Mines_TopAction_ForEachHour()
+    public void Clusters_ByTimeSlot_AndForegroundApp()
     {
         var events = new[]
         {
-            Ev(19, 30, "launch_app"),
-            Ev(19, 35, "launch_app"),
-            Ev(19, 40, "open_url"),
-            Ev(20, 10, "open_url"),
-            Ev(20, 12, "open_url")
+            Ev(19, 30, "launch_app", "Steam", 1000),
+            Ev(19, 35, "launch_app", "Steam", 2000),
+            Ev(19, 40, "open_url", "Steam", 500),
+            Ev(19, 20, "open_url", "Chrome", 800),
+            Ev(19, 22, "open_url", "Chrome", 900)
         };
 
         var result = new BehaviorMiner(minEvents: 2).Mine(events);
 
         Assert.Equal(2, result.Count);
 
-        var hour19 = Assert.Single(result, c => c.TimeSlot == "19:00");
-        Assert.Equal("launch_app", hour19.TopAction);
-        Assert.Equal(3, hour19.EventCount);
-        Assert.Equal(2.0 / 3.0, hour19.TopActionRatio, 6);
+        var steam = Assert.Single(result, c => c.ForegroundApp == "Steam");
+        Assert.Equal("launch_app", steam.TopAction);
+        Assert.Equal(3, steam.EventCount);
+        Assert.Equal(3500, steam.TotalDurationMs);
+        Assert.Equal(2.0 / 3.0, steam.TopActionRatio, 6);
 
-        var hour20 = Assert.Single(result, c => c.TimeSlot == "20:00");
-        Assert.Equal("open_url", hour20.TopAction);
-        Assert.Equal(1.0, hour20.TopActionRatio, 6);
+        var chrome = Assert.Single(result, c => c.ForegroundApp == "Chrome");
+        Assert.Equal("open_url", chrome.TopAction);
+        Assert.Equal(1700, chrome.TotalDurationMs);
     }
 
     [Fact]
-    public void FiltersOut_NoisyHours()
+    public void FiltersOut_NoisyGroups()
     {
-        var events = new[] { Ev(19, 30, "launch_app") };
+        var events = new[] { Ev(19, 30, "launch_app", "Steam", 1000) };
 
         var result = new BehaviorMiner(minEvents: 2).Mine(events);
 
         Assert.Empty(result);
     }
 
-    private static BehaviorEvent Ev(int hour, int minute, string action) =>
-        new(new DateTimeOffset(2026, 12, 9, hour, minute, 0, TimeSpan.Zero), "game", action, "x");
+    private static BehaviorEvent Ev(int hour, int minute, string action, string app, long duration) =>
+        new(new DateTimeOffset(2026, 12, 9, hour, minute, 0, TimeSpan.Zero), "game", action, "x", app, duration);
 }
