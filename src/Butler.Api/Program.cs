@@ -1,3 +1,4 @@
+using Butler.Core.Abstractions;
 using Butler.Core.Infrastructure;
 using Butler.Core.Mining;
 using Butler.Core.Models;
@@ -9,6 +10,12 @@ var app = builder.Build();
 
 var dbPath = builder.Configuration["DbPath"] ?? "butler.db";
 using var store = new SqliteEventStore($"Data Source={dbPath}");
+
+var deepseekKey = builder.Configuration["DeepSeek:ApiKey"]
+    ?? Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY");
+ILLMProvider llm = string.IsNullOrWhiteSpace(deepseekKey)
+    ? new NullLLMProvider()
+    : DeepSeekLLMProvider.Create(deepseekKey);
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
@@ -37,11 +44,19 @@ app.MapPost("/predict", (PredictRequest request) =>
 
 app.MapPost("/intent", async (IntentRequest request) =>
 {
-    var service = new IntentService(new NullLLMProvider());
+    var service = new IntentService(llm);
     var result = await service.ResolveAsync(request.Input, request.States);
     return result is null
         ? Results.NotFound(new { reason = "intent not recognized" })
         : Results.Ok(result);
+});
+
+app.MapPost("/name", async (CandidateState candidate) =>
+{
+    var name = await new CandidateNamer(llm).NameAsync(candidate);
+    return name is null
+        ? Results.NotFound(new { reason = "naming unavailable" })
+        : Results.Ok(new { name });
 });
 
 app.Run();

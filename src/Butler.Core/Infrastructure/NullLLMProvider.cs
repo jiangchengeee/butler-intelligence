@@ -2,12 +2,9 @@ using Butler.Core.Abstractions;
 
 namespace Butler.Core.Infrastructure;
 
-/// <summary>始终返回 null 的 LLM 实现，用于测试规则回退；DeepSeek 实现后续接入。</summary>
+/// <summary>始终返回 null 的 LLM 实现，用于规则回退与离线场景。</summary>
 public sealed class NullLLMProvider : ILLMProvider
 {
-    public Task<string?> ClassifyIntentAsync(
-        string userInput,
-        IReadOnlyCollection<string> candidateStates,
-        CancellationToken ct = default)
+    public Task<string?> CompleteAsync(string systemPrompt, string userPrompt, CancellationToken ct = default)
         => Task.FromResult<string?>(null);
 }

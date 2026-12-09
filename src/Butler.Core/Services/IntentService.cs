@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Butler.Core.Abstractions;
 using Butler.Core.Models;
 
@@ -20,7 +21,7 @@ public sealed class IntentService
 
         var ids = states.Select(s => s.Id).ToList();
 
-        var llmId = await _llm.ClassifyIntentAsync(input, ids, ct);
+        var llmId = await TryLLMAsync(input, ids, ct);
         if (llmId is not null && states.Any(s => s.Id == llmId))
             return new IntentResult(llmId, "llm");
 
@@ -28,5 +29,27 @@ public sealed class IntentService
             input.Contains(s.Name, StringComparison.OrdinalIgnoreCase));
 
         return rule is null ? null : new IntentResult(rule.Id, "rule");
+    }
+
+    private async Task<string?> TryLLMAsync(string input, IReadOnlyCollection<string> ids, CancellationToken ct)
+    {
+        const string system =
+            "你是意图识别助手。根据用户的话，从候选状态 id 中选择最匹配的一个。" +
+            "只输出 JSON：{\"stateId\":\"...\"}；无法判断时输出 {\"stateId\":null}。";
+        var user = $"候选状态 id：{string.Join("、", ids)}\n用户说：{input}";
+
+        var content = await _llm.CompleteAsync(system, user, ct);
+        if (string.IsNullOrWhiteSpace(content))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(content);
+            return doc.RootElement.GetProperty("stateId").GetString();
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

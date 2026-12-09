@@ -47,14 +47,11 @@ public class IntentServiceTests
 
     private sealed class StubLLM : ILLMProvider
     {
-        private readonly string _id;
+        private readonly string _json;
 
-        public StubLLM(string id) => _id = id;
+        public StubLLM(string stateId) => _json = $"{{\"stateId\":\"{stateId}\"}}";
 
-        public Task<string?> ClassifyIntentAsync(
-            string userInput,
-            IReadOnlyCollection<string> candidateStates,
-            CancellationToken ct = default)
-            => Task.FromResult<string?>(_id);
+        public Task<string?> CompleteAsync(string systemPrompt, string userPrompt, CancellationToken ct = default)
+            => Task.FromResult<string?>(_json);
     }
 }
