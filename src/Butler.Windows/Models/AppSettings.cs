@@ -66,6 +66,9 @@ public sealed class AppSettings
     public string CurrentStateId { get; set; } = "game";
     public List<StateDefinition> CustomStates { get; set; } = new();
 
+    /// <summary>用户点过“不再提醒”的建议键；持久化，重启后也不会再问。</summary>
+    public List<string> DismissedSuggestionKeys { get; set; } = new();
+
     public List<string> GamingProcesses { get; set; } = new()
     {
         "cs2", "dota2", "valorant", "valorant-win64-shipping", "leagueclient", "league of legends",

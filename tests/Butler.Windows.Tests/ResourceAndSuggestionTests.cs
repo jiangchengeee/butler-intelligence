@@ -209,6 +209,20 @@ public class ProactiveSuggestionServiceTests
     }
 
     [Fact]
+    public void RunningStartupApp_IsNotSuggested()
+    {
+        var startup = new FakeStartupSource();
+        startup.Items.Add(new StartupItem(
+            "KuGou8", "\"D:\\Program Files\\KuGou\\KuGou.exe\" -Mini", "HKCU"));
+
+        var inventory = new FakeProcessInventory();
+        inventory.Items.Add(new ProcessInfo(100, "KuGou", 200L * 1024 * 1024, Now.AddHours(-2), false, null));
+
+        var service = new ProactiveSuggestionService(startup, inventory);
+        Assert.Empty(service.Generate(Events(), Now, null));
+    }
+
+    [Fact]
     public void NodeProcess_IsNotSuggested()
     {
         var inventory = new FakeProcessInventory();

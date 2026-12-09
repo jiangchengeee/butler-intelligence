@@ -23,4 +23,5 @@ public sealed record ButlerSuggestion(
     ButlerAction? Action,
     double Confidence,
     RiskLevel Risk = RiskLevel.Medium,
-    string? Payload = null);
+    string? Payload = null,
+    string? Key = null);

@@ -266,7 +266,7 @@
                                 <TextBlock Text="{Binding SuggestionConfidence}" FontSize="9.5"
                                            Foreground="#FF9385C8" Margin="0,6,0,0" />
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
-                                    <Button Content="忽略" Style="{StaticResource FlatButton}" Click="OnDismissSuggestion" />
+                                    <Button Content="不再提醒" Style="{StaticResource FlatButton}" Click="OnDismissSuggestion" />
                                     <Button Content="{Binding SuggestionButtonText}" Style="{StaticResource PrimaryButton}"
                                             Margin="8,0,0,0" Click="OnExecuteSuggestion" />
                                 </StackPanel>

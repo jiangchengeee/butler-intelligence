@@ -10,7 +10,9 @@ public sealed class ProactiveSuggestionService
     private static readonly HashSet<string> IgnoredStartup = new(StringComparer.OrdinalIgnoreCase)
     {
         "SecurityHealth", "RtkAudUService", "igfxTray", "SunloginClient", "Everything",
-        "ButlerIntelligence", "OneDrive"
+        "ButlerIntelligence", "OneDrive",
+        // 音乐/媒体类：用户经常只是后台听歌，前台事件里看不到，不要误判为“没用过”。
+        "KuGou", "KuGou8", "QQMusic", "CloudMusic", "Spotify", "PotPlayerMini64"
     };
 
     private readonly IStartupItemSource _startup;
@@ -42,6 +44,13 @@ public sealed class ProactiveSuggestionService
                 .Select(e => ForegroundAppClassifier.Normalize(e.ForegroundApp)),
             StringComparer.OrdinalIgnoreCase);
 
+        var processSnapshot = _processes.GetProcesses();
+
+        // 正在运行的启动项也算“在用”，避免把后台听歌/挂机的程序当成从没用过。
+        var runningApps = new HashSet<string>(
+            processSnapshot.Select(p => ForegroundAppClassifier.Normalize(p.Name)),
+            StringComparer.OrdinalIgnoreCase);
+
         var startup = _startup.GetStartupItems();
         var startupNames = new HashSet<string>(
             startup.Select(s => AutostartManager.ExtractExecutableName(s.Command) ?? string.Empty),
@@ -55,7 +64,8 @@ public sealed class ProactiveSuggestionService
             if (string.IsNullOrWhiteSpace(name)
                 || IgnoredStartup.Contains(name)
                 || IgnoredStartup.Contains(item.Name)
-                || usedApps.Contains(name))
+                || usedApps.Contains(name)
+                || runningApps.Contains(name))
                 continue;
 
             suggestions.Add(new ButlerSuggestion(
@@ -64,10 +74,11 @@ public sealed class ProactiveSuggestionService
                 "这个启动项每天开机都会运行，但行为记录里从没见你主动用过它。",
                 new ButlerAction("set_system", $"autostart=off:{item.Name}"),
                 0.85,
-                Butler.Core.Policy.RiskLevel.Medium));
+                Butler.Core.Policy.RiskLevel.Medium,
+                Key: $"autostart:{item.Name}"));
         }
 
-        var processes = _processes.GetProcesses()
+        var processes = processSnapshot
             .Where(p => p.WorkingSetBytes >= 500L * 1024 * 1024)
             .Where(p => !p.HasWindow)
             .Where(p => p.Id != Environment.ProcessId && !ProcessSafety.IsAncestor(p.Id))
@@ -95,7 +106,8 @@ public sealed class ProactiveSuggestionService
                 + "但行为记录里从没见你用过。要不要关掉？",
                 new ButlerAction("close_app", process.Name),
                 0.6,
-                Butler.Core.Policy.RiskLevel.Medium));
+                Butler.Core.Policy.RiskLevel.Medium,
+                Key: $"close:{process.Name}"));
         }
 
         if (suggestions.Count == 0
@@ -109,7 +121,8 @@ public sealed class ProactiveSuggestionService
                 "现在是学习状态，但系统通知仍然开着。关掉可以减少打断（随时可以再打开）。",
                 new ButlerAction("set_system", "notifications=off"),
                 0.7,
-                Butler.Core.Policy.RiskLevel.Medium));
+                Butler.Core.Policy.RiskLevel.Medium,
+                Key: "notifications-off"));
         }
 
         return suggestions

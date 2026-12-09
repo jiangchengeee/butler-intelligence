@@ -305,7 +305,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             var ok = await _runtime.ExecuteSuggestionAsync(suggestion, confirmed);
             if (ok)
-                DismissSuggestion();
+                ClearSuggestion();
             RefreshStates();
         }
         finally
@@ -315,6 +315,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public void DismissSuggestion()
+    {
+        if (_pendingSuggestion is null)
+            return;
+
+        _runtime.DismissSuggestion(_pendingSuggestion);
+        ClearSuggestion();
+    }
+
+    private void ClearSuggestion()
     {
         _pendingSuggestion = null;
         Raise(nameof(SuggestionVisible));

@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 151 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 152 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -116,6 +116,8 @@
 - 无窗口、占内存 ≥500MB、运行 ≥30 分钟且从未在前台出现过的后台程序 → 建议关闭；
 - 学习状态但通知仍开启 → 建议关通知。
 - 6 小时冷却 + 标题去重；冷启动事件 <10 条时不判断「从没用过」。
+- 「不再提醒」持久化到 `settings.json` 的 `DismissedSuggestionKeys`，重启后不再问。
+- 正在运行的启动项视为「在用」；KuGou/QQ 音乐/网易云/Spotify 等媒体启动项不参与建议。
 
 ### 4.10 学习状态特殊交互 ✅
 
@@ -192,7 +194,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 151 个测试通过。
+- [x] 152 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。

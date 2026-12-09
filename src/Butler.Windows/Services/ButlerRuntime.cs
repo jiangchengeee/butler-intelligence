@@ -588,7 +588,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var now = DateTimeOffset.Now;
         var events = _services.Store.GetAll();
 
-        var proactive = _proactive.Generate(events, now, CurrentState.Name).FirstOrDefault();
+        var proactive = _proactive.Generate(events, now, CurrentState.Name)
+            .FirstOrDefault(s => !IsDismissed(s));
         if (proactive is not null)
         {
             RaiseSuggestion(proactive);
@@ -601,7 +602,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
             .Cast<string>()
             .ToArray();
 
-        var resource = _reclaimer.Scan(now, _lastForeground, startupNames).FirstOrDefault();
+        var resource = _reclaimer.Scan(now, _lastForeground, startupNames)
+            .FirstOrDefault(s => !IsDismissed(s));
         if (resource is not null)
         {
             RaiseSuggestion(resource);
@@ -848,8 +850,42 @@ public sealed class ButlerRuntime : IAsyncDisposable
             RiskLevel.Low));
     }
 
+    /// <summary>用户点“不再提醒”：持久化，重启后也不再弹同一条建议。</summary>
+    public void DismissSuggestion(ButlerSuggestion suggestion)
+    {
+        var key = SuggestionKey(suggestion);
+        lock (_settingsGate)
+        {
+            Settings.DismissedSuggestionKeys ??= new List<string>();
+            if (!Settings.DismissedSuggestionKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                Settings.DismissedSuggestionKeys.Add(key);
+                SaveSettings();
+            }
+        }
+
+        _log.Info($"用户不再提醒建议：{key}");
+        AddChat("系统", $"已忽略「{suggestion.Title}」，以后不再提醒。");
+    }
+
+    private bool IsDismissed(ButlerSuggestion suggestion)
+    {
+        var key = SuggestionKey(suggestion);
+        lock (_settingsGate)
+        {
+            return Settings.DismissedSuggestionKeys is not null
+                   && Settings.DismissedSuggestionKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static string SuggestionKey(ButlerSuggestion suggestion) =>
+        string.IsNullOrWhiteSpace(suggestion.Key) ? suggestion.Title : suggestion.Key;
+
     private void RaiseSuggestion(ButlerSuggestion suggestion)
     {
+        if (IsDismissed(suggestion))
+            return;
+
         var now = DateTimeOffset.Now;
         if (suggestion.Title == _lastSuggestionTitle
             && now - _lastSuggestionAt < TimeSpan.FromMinutes(2))

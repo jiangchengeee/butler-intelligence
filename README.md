@@ -30,6 +30,7 @@
 - VPN：识别 FlClash（FlClash / FlClashCore / FlClashHelperService）/ Clash Verge / v2rayN；FlClash 没开 external-controller 时也会显示真实运行状态（TUN/系统代理）；开启外部控制后支持列节点、测速切节点、开关
 - 按需 VPN：只有前台浏览器标题命中 Google / YouTube / GitHub 等外网站点时才尝试开，国内网页不会因为 gstatic 探测失败被误开；Clash Verge 通过系统代理自动开关（实测 Google/YouTube 可用）；FlClash 的 VPN 开关不受 external-controller 控制，会明确提示手动打开
 - 主动建议：开机自启项、长期挂着的后台程序、学习时通知没关
+- 建议可忽略：点「不再提醒」会持久化，重启后也不再问；正在运行的启动项和音乐类应用不会被建议关闭
 - 学习助手：刷题卡住提示、视频看完自测题
 - 内嵌本地 API：桌面端和 HTTP API 共享同一个 SQLite / LLM
 
@@ -103,7 +104,7 @@ dotnet build Butler.sln
 dotnet test Butler.sln
 ```
 
-当前：151 个测试（核心 40 + Windows 111）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
+当前：152 个测试（核心 40 + Windows 112）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
 
 ## 架构
 

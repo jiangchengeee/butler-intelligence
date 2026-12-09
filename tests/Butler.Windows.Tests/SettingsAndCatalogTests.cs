@@ -25,6 +25,7 @@ public class SettingsStoreTests : IDisposable
             {
                 new("open_url", "https://example.com")
             }));
+        settings.DismissedSuggestionKeys.Add("autostart:KuGou8");
 
         store.Save(settings);
         var loaded = store.Load();
@@ -33,6 +34,7 @@ public class SettingsStoreTests : IDisposable
         Assert.False(loaded.AlwaysOnTop);
         Assert.Equal("节点选择", loaded.VpnGroup);
         Assert.Equal(25, loaded.IdleMinutes);
+        Assert.Contains("autostart:KuGou8", loaded.DismissedSuggestionKeys);
         var state = Assert.Single(loaded.CustomStates);
         Assert.Equal("写周报", state.Name);
         Assert.Equal("open_url", state.Sequence[0].Type);

@@ -33,7 +33,7 @@ public sealed class ResourceReclaimer
         "textinputhost", "applicationframehost", "audiodg", "msmpeng", "securityhealthservice",
         "nissrv", "searchindexer", "butler", "nvcontainer", "nvdisplay.container",
         "armourycrate", "asusfancontrolservice", "rtkauduservice", "igfxtray",
-        "memory compression", "msedgewebview2",
+        "memory compression", "msedgewebview2", "kugou", "kugou8", "qqmusic", "cloudmusic",
 
         // 开发运行时 / 终端 / 构建工具：关掉它们等于直接关掉用户的开发环境，
         // 尤其 node 往往还是 Butler / DSH / VS Code 的宿主进程。
@@ -144,7 +144,8 @@ public sealed class ResourceReclaimer
                 description,
                 new ButlerAction("close_app", group.Name),
                 confidence,
-                Butler.Core.Policy.RiskLevel.Medium));
+                Butler.Core.Policy.RiskLevel.Medium,
+                Key: $"resource:{group.Name}"));
         }
 
         return suggestions.Take(2).ToList();
