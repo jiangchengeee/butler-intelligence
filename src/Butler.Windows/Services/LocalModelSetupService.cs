@@ -11,6 +11,7 @@ public sealed class LocalModelSetupService
     private readonly IAppLog _log;
     private readonly Func<AppSettings> _settings;
     private string _statusText = "未检查";
+    private static int _pullInProgress;
 
     public LocalModelSetupService(IAppLog log, Func<AppSettings> settings)
     {
@@ -130,9 +131,25 @@ public sealed class LocalModelSetupService
                 return _statusText;
             }
 
-            progress?.Invoke($"正在下载本地模型 {model}（约 2GB，视网速几分钟）…");
-            if (!await PullModelAsync(exe, model, progress, ct))
-                return $"下载模型 {model} 失败，请稍后重试";
+            if (Interlocked.CompareExchange(ref _pullInProgress, 1, 0) == 0)
+            {
+                try
+                {
+                    progress?.Invoke($"正在下载本地模型 {model}（约 2GB，视网速几分钟）…");
+                    if (!await PullModelAsync(exe, model, progress, ct))
+                        return $"下载模型 {model} 失败，请稍后重试";
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _pullInProgress, 0);
+                }
+            }
+            else
+            {
+                progress?.Invoke($"模型 {model} 已经在下载中，等它完成…");
+                for (var i = 0; i < 360 && !await HasModelAsync(model, ct); i++)
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            }
         }
 
         await RefreshStatusAsync(ct);
@@ -245,14 +262,14 @@ public sealed class LocalModelSetupService
             var stderr = process.StandardError.ReadToEndAsync(ct);
             var lastReport = DateTimeOffset.MinValue;
 
-            // 拉取是长任务：每隔 30 秒报一次进度，避免聊天刷屏。
+            // 拉取是长任务：最多每 5 分钟报一次进度，避免聊天刷屏。
             while (!process.HasExited)
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
-                if (DateTimeOffset.Now - lastReport > TimeSpan.FromSeconds(30))
+                if (DateTimeOffset.Now - lastReport > TimeSpan.FromMinutes(5))
                 {
                     lastReport = DateTimeOffset.Now;
-                    progress?.Invoke($"模型 {model} 下载中，请稍候…");
+                    progress?.Invoke($"模型 {model} 仍在下载中，请稍候…");
                 }
             }
 
