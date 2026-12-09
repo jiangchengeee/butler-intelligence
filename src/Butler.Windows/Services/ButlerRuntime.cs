@@ -43,6 +43,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private readonly VpnAutoPolicy _vpnPolicy;
     private readonly WebStatusMonitor _webMonitor;
     private readonly ClashVergeSetupService _clashVergeSetup;
+    private readonly LocalModelSetupService _localModel;
 
     private readonly object _settingsGate = new();
     private CancellationTokenSource? _cts;
@@ -60,6 +61,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private string? _lastSuggestionTitle;
     private DateTimeOffset _lastClashVergeSetupAttempt = DateTimeOffset.MinValue;
     private bool _clashVergeSetupRunning;
+    private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
+    private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
     private TimeSpan _lastIdleDuration;
     private bool _gaming;
@@ -112,6 +115,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _webMonitor.Notified += message => Notify(message);
 
         _clashVergeSetup = new ClashVergeSetupService(log);
+        _localModel = new LocalModelSetupService(log, () => Settings);
     }
 
     public AppSettings Settings => _settings;
@@ -119,6 +123,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     public StateDefinition CurrentState => _catalog.Current;
     public SystemSnapshot? Snapshot { get; private set; }
     public VpnStatus VpnStatus => _vpn.Status;
+    public string LocalModelStatus => _localModel.StatusText;
+    public event Action? LocalModelStatusChanged;
     public bool IsGaming => _gaming;
     public string ApiUrl { get; private set; } = string.Empty;
     public string LastPrediction { get; private set; } = "还在学习你的使用习惯…";
@@ -170,6 +176,28 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         AddChat("系统", "Butler 已启动，正在后台学习你的使用习惯。默认只读模式，不会擅自执行动作。");
         StateChanged?.Invoke(CurrentState);
+
+        // 本地小模型：刷新状态；启用自动部署时，缺失就装 Ollama + 拉模型。
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                await _localModel.RefreshStatusAsync(ct);
+                LocalModelStatusChanged?.Invoke();
+
+                if (Settings.AutoSetupLocalModel
+                    && DateTimeOffset.Now - _lastLocalModelSetupAttempt > TimeSpan.FromHours(6))
+                {
+                    _lastLocalModelSetupAttempt = DateTimeOffset.Now;
+                    await SetupLocalModelAsync();
+                }
+            }
+            catch
+            {
+                // 状态检查失败不影响主流程。
+            }
+        }, ct);
 
         // 首次建议不必等满一个轮询周期。
         _ = Task.Run(async () =>
@@ -316,6 +344,16 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 "能做的事：开/关 VPN、切节点、切游戏/学习/工作/休息、清缓存、" +
                 "关长期没用的后台程序，以及记录习惯后给建议。\n\n" +
                 "你直接说「我想学习」「清理缓存」「网络不好」就行。");
+        }
+
+        if (IsGreeting(text))
+        {
+            return new ChatReply(
+                "你好呀，我是 Butler。想做什么直接说就行：\n\n" +
+                "• 开/关 VPN、换节点\n" +
+                "• 切状态：「我想学习」「我想打游戏」\n" +
+                "• 「清理缓存」「打开 B 站」\n" +
+                "• 问「你能干什么」我给你完整列一遍。");
         }
 
         if (IsSelfIntroQuestion(text))
@@ -764,8 +802,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     }
 
     private async Task ApplyClashVergeSettingsAsync(CancellationToken ct)
-    {
-        var config = ClashVergeConfigReader.Read();
+    {        var config = ClashVergeConfigReader.Read();
         lock (_settingsGate)
         {
             Settings.VpnControllerUrl = config.ControllerUrl;
@@ -777,6 +814,33 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         _clashVergeSetup.StopFlClash();
         await _vpn.RefreshAsync(force: true, ct);
+    }
+
+    /// <summary>部署/检查本地小模型：缺 Ollama 就装，服务没起就起，模型没下载就拉。</summary>
+    public async Task SetupLocalModelAsync(bool installAllowed = true, bool pullAllowed = true)
+    {
+        if (_localModelSetupRunning)
+            return;
+
+        _localModelSetupRunning = true;
+        try
+        {
+            var message = await _localModel.EnsureAsync(
+                installAllowed, pullAllowed,
+                progress => AddChat("系统", progress),
+                CancellationToken.None);
+            LocalModelStatusChanged?.Invoke();
+            AddChat("系统", $"本地模型：{message}");
+        }
+        catch (Exception ex)
+        {
+            _log.Error("本地模型部署失败", ex);
+            AddChat("系统", $"本地模型部署失败：{ex.Message}");
+        }
+        finally
+        {
+            _localModelSetupRunning = false;
+        }
     }
 
     private void UpdateForeground(ForegroundInfo info, DateTimeOffset now)
@@ -1069,6 +1133,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _lastSuggestionTitle = suggestion.Title;
         _lastSuggestionAt = now;
         SuggestionRaised?.Invoke(suggestion);
+    }
+
+    private static bool IsGreeting(string text)
+    {
+        var trimmed = text.Trim();
+        return trimmed is "你好" or "您好" or "hi" or "hello" or "hey" or "在吗"
+               || trimmed.StartsWith("你好", StringComparison.Ordinal)
+               || trimmed.StartsWith("您好", StringComparison.Ordinal);
     }
 
     private static bool IsClarification(string text) =>

@@ -302,6 +302,22 @@
                                           Click="OnToggleAutoMinimize" />
                                 <CheckBox Content="用 FlClash 时自动装好 Clash Verge"
                                           IsChecked="{Binding ClashVergeAutoSetup, Mode=TwoWay}" />
+
+                                <TextBlock Text="AI 模型" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentBrush}" Margin="0,12,0,4" />
+                                <TextBlock Text="{Binding AiStatusText}" FontSize="11"
+                                           Foreground="{StaticResource SubTextBrush}" TextWrapping="Wrap" />
+                                <Button Content="部署 / 检查本地模型" Style="{StaticResource FlatButton}"
+                                        HorizontalAlignment="Left" Margin="0,6,0,4" Click="OnSetupLocalModel" />
+                                <CheckBox Content="自动部署本地模型"
+                                          IsChecked="{Binding AutoSetupLocalModel, Mode=TwoWay}" />
+                                <TextBlock Text="DeepSeek Key（推荐用环境变量 DEEPSEEK_API_KEY；填这里会明文存在本地 settings.json）"
+                                           FontSize="9.5" Foreground="{StaticResource SubTextBrush}"
+                                           TextWrapping="Wrap" Margin="0,6,0,2" />
+                                <TextBox Text="{Binding DeepSeekApiKey, UpdateSourceTrigger=LostFocus}"
+                                         Background="#FF2C2C3A" Foreground="{StaticResource TextBrush}"
+                                         BorderBrush="#33FFFFFF" BorderThickness="1" CaretBrush="White"
+                                         Padding="8,6" FontSize="11" />
                                 <CheckBox Content="允许自动关闭后台程序（置信度 ≥ 90%）"
                                           IsChecked="{Binding AllowAutoClose}" />
 

@@ -50,6 +50,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _runtime.StateChanged += OnStateChanged;
         _runtime.SuggestionRaised += OnSuggestion;
         _runtime.VpnStatusUpdated += _ => Raise(nameof(VpnText));
+        _runtime.LocalModelStatusChanged += () => _dispatcher.Invoke(() => Raise(nameof(AiStatusText)));
         _runtime.StatePickerRequested += () => Post(() => IsStatePickerOpen = true);
 
         AddMessage("Butler", "你好，我是 Butler。默认只读，只给建议；在设置里可以调整权限。");
@@ -118,6 +119,37 @@ public sealed class MainViewModel : INotifyPropertyChanged
             Raise();
         }
     }
+
+    public bool AutoSetupLocalModel
+    {
+        get => _settings.AutoSetupLocalModel;
+        set
+        {
+            if (_settings.AutoSetupLocalModel == value)
+                return;
+            _settings.AutoSetupLocalModel = value;
+            Save();
+            Raise();
+        }
+    }
+
+    public string DeepSeekApiKey
+    {
+        get => _settings.DeepSeekApiKey;
+        set
+        {
+            var v = value ?? string.Empty;
+            if (_settings.DeepSeekApiKey == v)
+                return;
+            _settings.DeepSeekApiKey = v;
+            Save();
+            Raise();
+        }
+    }
+
+    public string AiStatusText => _runtime.LocalModelStatus;
+
+    public async Task SetupLocalModelAsync() => await _runtime.SetupLocalModelAsync();
 
     public AppSettings Settings => _settings;
 

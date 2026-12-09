@@ -66,6 +66,12 @@ public partial class MainWindow : Window
             vm.AutoMinimizeUi = !vm.AutoMinimizeUi;
     }
 
+    private async void OnSetupLocalModel(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+            await vm.SetupLocalModelAsync();
+    }
+
     public void ForceClose()
     {
         _allowClose = true;

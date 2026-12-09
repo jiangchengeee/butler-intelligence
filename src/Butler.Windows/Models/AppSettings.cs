@@ -75,6 +75,9 @@ public sealed class AppSettings
     /// <summary>检测到 FlClash 且没装 Clash Verge 时，自动安装 Clash Verge 并迁移 FlClash 配置。</summary>
     public bool ClashVergeAutoSetup { get; set; } = true;
 
+    /// <summary>本地小模型：缺失时自动安装 Ollama 并下载配置的模型。</summary>
+    public bool AutoSetupLocalModel { get; set; } = true;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 
