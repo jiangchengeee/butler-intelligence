@@ -254,7 +254,7 @@ public sealed class WindowsSystemAdapter : ISystemAdapter
 
     private static bool Power(SystemActionPlan plan, out string message)
     {
-        var delay = int.TryParse(plan.Arguments, out var seconds) ? seconds : 0;
+        var delay = int.TryParse(plan.Arguments, out var seconds) ? seconds : 60;
         switch (plan.Target)
         {
             case "shutdown":

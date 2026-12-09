@@ -40,6 +40,17 @@ public class SystemActionPlannerTests
     }
 
     [Fact]
+    public void Shutdown_DefaultsTo60SecondBuffer_AndIsHighRisk()
+    {
+        var plan = SystemActionPlanner.Plan(new ButlerAction("shutdown", "shutdown"));
+
+        Assert.Equal(SystemActionKind.Power, plan.Kind);
+        Assert.Equal("shutdown", plan.Target);
+        Assert.Equal("60", plan.Arguments);
+        Assert.Equal(RiskLevel.High, plan.Risk);
+    }
+
+    [Fact]
     public void Shutdown_ParsesDelay_AndIsHighRisk()
     {
         var plan = SystemActionPlanner.Plan(new ButlerAction("shutdown", "restart delay=60"));

@@ -94,7 +94,8 @@ public static class SystemActionPlanner
             .Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
         var verb = parts.Length > 0 ? parts[0].ToLowerInvariant() : "shutdown";
-        var delay = 0;
+        // 默认给 60 秒缓冲；用户显式写 delay=0 才立即执行。
+        var delay = 60;
         foreach (var setting in ParseSettings(string.Join(';', parts.Skip(1))))
         {
             if (setting.Key == "delay" && int.TryParse(setting.Value, out var seconds))

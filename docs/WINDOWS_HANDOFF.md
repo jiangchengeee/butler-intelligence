@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 157 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 158 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -58,7 +58,7 @@
 | `run_script` | PowerShell `-EncodedCommand` 或 `-File`，60 秒超时，高风险 |
 | `set_system` | `power_plan` / `notifications` / `volume` / `theme` / `autostart=off:<name>` |
 | `clean_cache` | `%TEMP%`、`%LOCALAPPDATA%\Temp`、浏览器 Cache、`%WINDIR%\Temp` 中 1 天前文件 |
-| `shutdown` | `shutdown` / `restart` / `sleep` / `lock` / `abort`，支持 `delay=`，高风险 |
+| `shutdown` | `shutdown` / `restart` / `sleep` / `lock` / `abort`，支持 `delay=`，高风险；默认 60 秒缓冲，`delay=0` 才立即执行 |
 
 风险映射：打开网页/程序 Low；关程序/改设置/清缓存 Medium；脚本/电源/未知 High。
 
@@ -203,7 +203,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 157 个测试通过。
+- [x] 158 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。
