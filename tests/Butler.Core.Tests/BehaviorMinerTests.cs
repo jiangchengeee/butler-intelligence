@@ -11,9 +11,10 @@ public class BehaviorMinerTests
     {
         var events = new[]
         {
-            Ev(19, 30, "launch_app", "Steam", 1000),
-            Ev(19, 35, "launch_app", "Steam", 2000),
-            Ev(19, 40, "open_url", "Steam", 500),
+            Ev(19, 30, "open_url", "Steam", 500),
+            Ev(19, 31, "launch_app", "Steam", 1000),
+            Ev(19, 32, "launch_app", "Steam", 1000),
+            Ev(19, 33, "launch_app", "Steam", 1000),
             Ev(19, 20, "open_url", "Chrome", 800),
             Ev(19, 22, "open_url", "Chrome", 900)
         };
@@ -24,13 +25,15 @@ public class BehaviorMinerTests
 
         var steam = Assert.Single(result, c => c.ForegroundApp == "Steam");
         Assert.Equal("launch_app", steam.TopAction);
-        Assert.Equal(3, steam.EventCount);
+        Assert.Equal(4, steam.EventCount);
         Assert.Equal(3500, steam.TotalDurationMs);
-        Assert.Equal(2.0 / 3.0, steam.TopActionRatio, 6);
+        Assert.Equal(3.0 / 4.0, steam.TopActionRatio, 6);
+        Assert.Equal(new[] { "launch_app", "launch_app" }, steam.TypicalSequence);
 
         var chrome = Assert.Single(result, c => c.ForegroundApp == "Chrome");
         Assert.Equal("open_url", chrome.TopAction);
         Assert.Equal(1700, chrome.TotalDurationMs);
+        Assert.Equal(new[] { "open_url", "open_url" }, chrome.TypicalSequence);
     }
 
     [Fact]

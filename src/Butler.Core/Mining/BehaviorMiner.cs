@@ -25,6 +25,7 @@ public sealed class BehaviorMiner
             }
 
             bucket.Actions[e.ActionType] = bucket.Actions.GetValueOrDefault(e.ActionType) + 1;
+            bucket.OrderedActions.Add(e.ActionType);
             bucket.DurationMs += e.DurationMs;
             bucket.Count++;
         }
@@ -45,10 +46,27 @@ public sealed class BehaviorMiner
                 TopAction: top.Key,
                 EventCount: bucket.Count,
                 TotalDurationMs: bucket.DurationMs,
-                TopActionRatio: (double)top.Value / bucket.Count));
+                TopActionRatio: (double)top.Value / bucket.Count,
+                TypicalSequence: MostFrequentBigram(bucket.OrderedActions)));
         }
 
         return result;
+    }
+
+    private static IReadOnlyList<string> MostFrequentBigram(List<string> actions)
+    {
+        if (actions.Count < 2)
+            return Array.Empty<string>();
+
+        var bigrams = new Dictionary<string, int>();
+        for (var i = 0; i + 1 < actions.Count; i++)
+        {
+            var key = actions[i] + "\u0001" + actions[i + 1];
+            bigrams[key] = bigrams.GetValueOrDefault(key) + 1;
+        }
+
+        var top = bigrams.OrderByDescending(kv => kv.Value).First().Key;
+        return top.Split('\u0001');
     }
 
     private static string TimeSlotName(int hour) => hour switch
@@ -65,6 +83,7 @@ public sealed class BehaviorMiner
     private sealed class Bucket
     {
         public Dictionary<string, int> Actions { get; } = new();
+        public List<string> OrderedActions { get; } = new();
         public long DurationMs { get; set; }
         public int Count { get; set; }
     }
