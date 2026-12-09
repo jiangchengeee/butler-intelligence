@@ -15,6 +15,7 @@ publish-*/
 artifacts/
 test-tmp/
 ui.png
+ui-*.png
 screen.png
 vpn-ui*.png
 vpn-auto*.png

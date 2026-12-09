@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Butler"
-        Width="410" Height="640"
+        Width="410" Height="700"
         MinWidth="360" MinHeight="480"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -275,7 +275,7 @@
 
                         <!-- Settings -->
                         <Border Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVis}}"
-                                Style="{StaticResource Card}">
+                                Style="{StaticResource Card}" Margin="0,0,0,20">
                             <StackPanel>
                                 <Grid>
                                     <TextBlock Text="设置" FontSize="13" FontWeight="SemiBold" />
@@ -290,15 +290,21 @@
 
                                 <TextBlock Text="AI 权限" FontSize="10.5" Foreground="{StaticResource SubTextBrush}" Margin="0,10,0,4" />
                                 <StackPanel Orientation="Horizontal">
-                                    <RadioButton Content="只读" GroupName="Permission" Margin="0,0,14,0"
+                                    <RadioButton GroupName="Permission" Margin="0,0,14,0"
                                                  IsChecked="{Binding IsReadOnly, Mode=OneWay}"
-                                                 Click="OnPermissionReadOnly" />
-                                    <RadioButton Content="半自动" GroupName="Permission" Margin="0,0,14,0"
+                                                 Click="OnPermissionReadOnly">
+                                        <TextBlock Text="只读" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                    </RadioButton>
+                                    <RadioButton GroupName="Permission" Margin="0,0,14,0"
                                                  IsChecked="{Binding IsSemiAuto, Mode=OneWay}"
-                                                 Click="OnPermissionSemiAuto" />
-                                    <RadioButton Content="全自动" GroupName="Permission"
+                                                 Click="OnPermissionSemiAuto">
+                                        <TextBlock Text="半自动" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                    </RadioButton>
+                                    <RadioButton GroupName="Permission"
                                                  IsChecked="{Binding IsFullAuto, Mode=OneWay}"
-                                                 Click="OnPermissionFullAuto" />
+                                                 Click="OnPermissionFullAuto">
+                                        <TextBlock Text="全自动" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                    </RadioButton>
                                 </StackPanel>
 
                                 <TextBlock Text="半自动/全自动才会自动执行中风险动作；关机、重启、关 VPN 永远需要确认。"
