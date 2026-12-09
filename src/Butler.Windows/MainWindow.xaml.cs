@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Butler.Windows.Models;
 using Butler.Windows.ViewModels;
 
@@ -11,15 +12,58 @@ namespace Butler.Windows;
 public partial class MainWindow : Window
 {
     private bool _allowClose;
+    private readonly DispatcherTimer _uiIdleTimer;
+    private DateTimeOffset _lastInteraction = DateTimeOffset.Now;
 
     public MainWindow(MainViewModel viewModel)
     {
         InitializeComponent();
         DataContext = viewModel;
 
+        _uiIdleTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _uiIdleTimer.Tick += OnUiIdleTick;
+
         viewModel.ChatMessages.CollectionChanged += OnChatCollectionChanged;
-        Loaded += (_, _) => PositionBottomRight();
+        Loaded += (_, _) =>
+        {
+            PositionBottomRight();
+            _lastInteraction = DateTimeOffset.Now;
+            _uiIdleTimer.Start();
+        };
         Closing += OnClosing;
+
+        Activated += (_, _) => TouchUi();
+        PreviewMouseDown += (_, _) => TouchUi();
+        PreviewKeyDown += (_, _) => TouchUi();
+        PreviewMouseWheel += (_, _) => TouchUi();
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Normal)
+                TouchUi();
+        };
+    }
+
+    private void TouchUi() => _lastInteraction = DateTimeOffset.Now;
+
+    private void OnUiIdleTick(object? sender, EventArgs e)
+    {
+        if (WindowState != WindowState.Normal || !IsVisible)
+            return;
+
+        var minutes = DataContext is MainViewModel vm
+            ? vm.Settings.UiAutoMinimizeMinutes
+            : 0;
+        if (minutes <= 0)
+            return;
+
+        if (DateTimeOffset.Now - _lastInteraction >= TimeSpan.FromMinutes(minutes))
+            WindowState = WindowState.Minimized;
+    }
+
+    private void OnToggleAutoMinimize(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+            vm.AutoMinimizeUi = !vm.AutoMinimizeUi;
     }
 
     public void ForceClose()

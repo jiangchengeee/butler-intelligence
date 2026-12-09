@@ -92,6 +92,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
         set { _isSettingsOpen = value; Raise(); }
     }
 
+    public bool AutoMinimizeUi
+    {
+        get => _settings.UiAutoMinimizeMinutes > 0;
+        set
+        {
+            var minutes = value ? 720 : 0;
+            if (_settings.UiAutoMinimizeMinutes == minutes)
+                return;
+            _settings.UiAutoMinimizeMinutes = minutes;
+            Save();
+            Raise();
+        }
+    }
+
+    public AppSettings Settings => _settings;
+
     public bool IsStatePickerOpen
     {
         get => _isStatePickerOpen;
