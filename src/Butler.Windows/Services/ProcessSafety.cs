@@ -19,6 +19,20 @@ public static class ProcessSafety
     public static bool IsAncestor(int processId) =>
         processId > 0 && Ancestors.Value.Contains(processId);
 
+    private static readonly HashSet<string> VpnProcessNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "clash", "clash-verge", "clash verge", "verge-mihomo", "mihomo", "clash-win64",
+        "flclash", "flclashcore", "flclashhelperservice",
+        "v2ray", "v2rayn", "xray", "sing-box", "nekoray", "hiddify", "warp", "wireguard"
+    };
+
+    /// <summary>VPN/代理客户端属于基础设施，不参与行为学习，也不建议关闭。</summary>
+    public static bool IsVpnProcess(string? processName)
+    {
+        var name = ForegroundAppClassifier.Normalize(processName);
+        return !string.IsNullOrWhiteSpace(name) && VpnProcessNames.Contains(name);
+    }
+
     /// <summary>Butler 自身（发布版进程 Butler.exe，或调试用的 dotnet 宿主）不参与行为学习。</summary>
     public static bool IsButlerProcess(string? processName, int processId = 0)
     {

@@ -11,6 +11,9 @@ public sealed class ProactiveSuggestionService
     {
         "SecurityHealth", "RtkAudUService", "igfxTray", "SunloginClient", "Everything",
         "ButlerIntelligence", "OneDrive",
+        // VPN/代理属于基础设施，不提示关闭开机自启。
+        "Clash", "Clash Verge", "clash-verge", "verge-mihomo", "mihomo",
+        "FlClash", "FlClashCore", "v2rayN", "sing-box",
         // 音乐/媒体类：用户经常只是后台听歌，前台事件里看不到，不要误判为“没用过”。
         "KuGou", "KuGou8", "QQMusic", "CloudMusic", "Spotify", "PotPlayerMini64"
     };
@@ -83,6 +86,7 @@ public sealed class ProactiveSuggestionService
             .Where(p => !p.HasWindow)
             .Where(p => p.Id != Environment.ProcessId && !ProcessSafety.IsAncestor(p.Id))
             .Where(p => !ResourceReclaimer.ProtectedNames.Contains(ForegroundAppClassifier.Normalize(p.Name)))
+            .Where(p => !ProcessSafety.IsVpnProcess(p.Name))
             .GroupBy(p => ForegroundAppClassifier.Normalize(p.Name), StringComparer.OrdinalIgnoreCase)
             .Select(g => new
             {

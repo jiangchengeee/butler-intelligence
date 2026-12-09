@@ -63,6 +63,9 @@ public sealed class AppSettings
     public int MetricsPollSeconds { get; set; } = 5;
     public int SuggestionIntervalMinutes { get; set; } = 10;
 
+    /// <summary>新装/新数据先安静学习多少小时再开始主动建议；0 = 不等待。</summary>
+    public int LearningWarmupHours { get; set; } = 24;
+
     public string CurrentStateId { get; set; } = "game";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

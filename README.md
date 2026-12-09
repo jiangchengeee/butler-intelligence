@@ -75,6 +75,8 @@ curl http://localhost:5000/health
 - **自动关后台默认关闭**：打开后也只有置信度 ≥ 90%、且不在游戏平台/通讯/网盘等保护名单里的程序才会被关。
 - **开发环境永久保护**：`node` / `dotnet` / `python` / `java` / 终端 / IDE / Docker / 数据库等进程既不会被建议关闭，也不会被自动关；Butler 自己的所有祖先进程同样受保护。
 - **Butler 自身不参与学习**：前台切到管家园地时只显示「管家自身（不参与学习）」，不会写入前台记录或生成候选状态。
+- **VPN/代理客户端不参与学习**：Clash Verge / FlClash / mihomo 等只作为基础设施，不生成使用序列、不建议关闭。
+- **默认先学 24 小时**：新装或刚有行为数据时只记录不打扰；`LearningWarmupHours` 可调，0 = 立即建议。候选状态还要求至少跨 2 天出现，避免一个下午就下结论。
 - 关闭悬浮窗只是收到托盘；真正退出请右键托盘「退出 Butler」。
 - 数据都在本地：`%APPDATA%\Butler\butler.db`；日志 `%APPDATA%\Butler\logs\butler.log`。
 
@@ -112,7 +114,7 @@ dotnet build Butler.sln
 dotnet test Butler.sln
 ```
 
-当前：154 个测试（核心 40 + Windows 114）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
+当前：156 个测试（核心 42 + Windows 114）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
 
 ## 架构
 

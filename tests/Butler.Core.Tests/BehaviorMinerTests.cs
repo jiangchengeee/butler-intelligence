@@ -7,6 +7,32 @@ namespace Butler.Core.Tests;
 public class BehaviorMinerTests
 {
     [Fact]
+    public void SameDayPattern_DoesNotSatisfyMinDays()
+    {
+        var events = new[]
+        {
+            Ev(16, 0, "foreground", "chrome", 1000),
+            Ev(16, 10, "foreground", "chrome", 1000),
+            Ev(16, 20, "foreground", "chrome", 1000)
+        };
+
+        Assert.Empty(new BehaviorMiner(minEvents: 2, minDays: 2).Mine(events));
+    }
+
+    [Fact]
+    public void Pattern_AcrossTwoDays_SatisfiesMinDays()
+    {
+        var events = new[]
+        {
+            new BehaviorEvent(new DateTimeOffset(2026, 12, 9, 16, 0, 0, TimeSpan.Zero), "game", "foreground", "x", "chrome", 1000),
+            new BehaviorEvent(new DateTimeOffset(2026, 12, 10, 16, 10, 0, TimeSpan.Zero), "game", "foreground", "x", "chrome", 1000)
+        };
+
+        var result = new BehaviorMiner(minEvents: 2, minDays: 2).Mine(events);
+        Assert.Single(result);
+    }
+
+    [Fact]
     public void Clusters_ByTimeSlot_AndForegroundApp()
     {
         var events = new[]

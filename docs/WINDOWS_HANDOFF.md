@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 154 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 156 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -42,6 +42,8 @@
 - `ButlerRuntime.AppendForeground` 写入：
   `BehaviorEvent(End, CurrentStateId, "foreground", title, processName, DurationMs)`。
 - Butler 自身（当前 PID 或进程名 Butler）会被跳过：不写前台事件、不参与挖掘，界面显示“管家自身（不参与学习）”。
+- VPN/代理客户端（clash-verge/verge-mihomo/flclash/mihomo/v2rayN 等）同样跳过前台记录和挖掘，界面显示“VPN 工具（不参与学习）”。
+- 主动建议有 `LearningWarmupHours`（默认 24 小时）安静期；`BehaviorMiner(minDays:2)` 要求候选模式至少跨两天。
 - 轮询间隔 `ForegroundPollSeconds`（默认 5 秒）。
 
 ### 4.2 系统执行适配层 ✅
@@ -199,7 +201,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 154 个测试通过。
+- [x] 156 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。

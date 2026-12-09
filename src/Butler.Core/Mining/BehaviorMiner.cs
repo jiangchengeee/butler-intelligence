@@ -7,11 +7,13 @@ public sealed class BehaviorMiner
 {
     private readonly int _minEvents;
     private readonly double _minConfidence;
+    private readonly int _minDays;
 
-    public BehaviorMiner(int minEvents = 2, double minConfidence = 0.0)
+    public BehaviorMiner(int minEvents = 2, double minConfidence = 0.0, int minDays = 1)
     {
         _minEvents = minEvents;
         _minConfidence = minConfidence;
+        _minDays = Math.Max(1, minDays);
     }
 
     public IReadOnlyList<CandidateState> Mine(IEnumerable<BehaviorEvent> events)
@@ -34,6 +36,7 @@ public sealed class BehaviorMiner
             bucket.OrderedActions.Add(e.ActionType);
             bucket.TotalDurationMs += e.DurationMs;
             bucket.Count++;
+            bucket.Days.Add(DateOnly.FromDateTime(e.Timestamp.LocalDateTime));
         }
 
         var result = new List<CandidateState>();
@@ -42,7 +45,7 @@ public sealed class BehaviorMiner
                      .ThenBy(kv => kv.Key.Hour)
                      .ThenBy(kv => kv.Key.App))
         {
-            if (bucket.Count < _minEvents)
+            if (bucket.Count < _minEvents || bucket.Days.Count < _minDays)
                 continue;
 
             var top = bucket.Actions.OrderByDescending(kv => kv.Value).First();
@@ -106,6 +109,7 @@ public sealed class BehaviorMiner
         public Dictionary<string, int> Actions { get; } = new();
         public Dictionary<string, long> ActionDurations { get; } = new();
         public List<string> OrderedActions { get; } = new();
+        public HashSet<DateOnly> Days { get; } = new();
         public long TotalDurationMs { get; set; }
         public int Count { get; set; }
     }

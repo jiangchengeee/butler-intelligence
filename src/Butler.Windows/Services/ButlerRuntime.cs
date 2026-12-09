@@ -557,8 +557,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var info = _foregroundSource.GetForeground();
         var now = DateTimeOffset.Now;
 
-        // Butler 自己是管家主体，不算“用户在使用某个程序”，不进入行为学习。
-        if (ProcessSafety.IsButlerProcess(info.ProcessName, info.ProcessId))
+        // Butler 自身和 VPN/代理客户端属于基础设施，不算“用户在使用某个程序”，不进入行为学习。
+        var isSelf = ProcessSafety.IsButlerProcess(info.ProcessName, info.ProcessId);
+        var isVpn = ProcessSafety.IsVpnProcess(info.ProcessName);
+        if (isSelf || isVpn)
         {
             if (!_selfForeground)
             {
@@ -569,8 +571,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 _selfForeground = true;
             }
 
-            _lastForeground = "Butler";
-            _lastTitle = "管家自身（不参与学习）";
+            _lastForeground = isSelf ? "Butler" : info.ProcessName;
+            _lastTitle = isSelf ? "管家自身（不参与学习）" : "VPN 工具（不参与学习）";
             await _vpnPolicy.TickAsync(info, ct);
             return;
         }
@@ -616,6 +618,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         var now = DateTimeOffset.Now;
         var events = _services.Store.GetAll();
+
+        // 刚开始用/刚装好先安静学习，不急着“建议这个建议那个”。
+        if (IsLearningWarmup(now, events))
+            return;
 
         var proactive = _proactive.Generate(events, now, CurrentState.Name)
             .FirstOrDefault(s => !IsDismissed(s));
@@ -683,8 +689,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (segment.Duration < TimeSpan.FromSeconds(1))
             return;
 
-        // 兜底：即使调用方没拦住，也不把 Butler 自己写进行为库。
-        if (ProcessSafety.IsButlerProcess(segment.Info.ProcessName, segment.Info.ProcessId))
+        // 兜底：即使调用方没拦住，也不把 Butler 自己或 VPN 客户端写进行为库。
+        if (ProcessSafety.IsButlerProcess(segment.Info.ProcessName, segment.Info.ProcessId)
+            || ProcessSafety.IsVpnProcess(segment.Info.ProcessName))
             return;
 
         var title = segment.Info.WindowTitle;
@@ -776,9 +783,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
         try
         {
             var learnableEvents = events
-                .Where(e => !ProcessSafety.IsButlerProcess(e.ForegroundApp))
+                .Where(e => !ProcessSafety.IsButlerProcess(e.ForegroundApp)
+                            && !ProcessSafety.IsVpnProcess(e.ForegroundApp))
                 .ToList();
-            var candidates = new BehaviorMiner(minEvents: 3, minConfidence: 0.6).Mine(learnableEvents);
+            var candidates = new BehaviorMiner(minEvents: 6, minConfidence: 0.7, minDays: 2)
+                .Mine(learnableEvents);
             var existing = _catalog.States
                 .Select(s => s.Name)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -918,9 +927,22 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private static string SuggestionKey(ButlerSuggestion suggestion) =>
         string.IsNullOrWhiteSpace(suggestion.Key) ? suggestion.Title : suggestion.Key;
 
+    private bool IsLearningWarmup(DateTimeOffset now, IReadOnlyList<BehaviorEvent>? events = null)
+    {
+        var hours = Math.Max(0, Settings.LearningWarmupHours);
+        if (hours == 0)
+            return false;
+
+        events ??= _services.Store.GetAll();
+        if (events.Count == 0)
+            return true;
+
+        return now - events.Min(e => e.Timestamp) < TimeSpan.FromHours(hours);
+    }
+
     private void RaiseSuggestion(ButlerSuggestion suggestion)
     {
-        if (IsDismissed(suggestion))
+        if (IsLearningWarmup(DateTimeOffset.Now) || IsDismissed(suggestion))
             return;
 
         var now = DateTimeOffset.Now;

@@ -34,5 +34,9 @@ public class ProcessSafetyTests
         Assert.True(ProcessSafety.IsButlerProcess("self", Environment.ProcessId));
         Assert.False(ProcessSafety.IsButlerProcess("chrome", 12345));
         Assert.False(ProcessSafety.IsButlerProcess("notepad"));
+        Assert.True(ProcessSafety.IsVpnProcess("clash-verge"));
+        Assert.True(ProcessSafety.IsVpnProcess("verge-mihomo"));
+        Assert.True(ProcessSafety.IsVpnProcess("FlClash.exe"));
+        Assert.False(ProcessSafety.IsVpnProcess("chrome"));
     }
 }
