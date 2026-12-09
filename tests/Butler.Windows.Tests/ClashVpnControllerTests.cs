@@ -101,6 +101,47 @@ public class ClashVpnControllerTests
     }
 
     [Fact]
+    public async Task SelectFastestNode_ScansAllNodes_NotJustFirst16()
+    {
+        var nodes = Enumerable.Range(1, 20).Select(i => $"node-{i}").ToList();
+        var all = string.Join(",", nodes.Select(n => $"\"{n}\""));
+        var json = $$"""
+            {
+              "proxies": {
+                "PROXY": {
+                  "type": "Selector",
+                  "now": "node-1",
+                  "all": [{{all}}]
+                }
+              }
+            }
+            """;
+
+        var handler = new StubHttpHandler((request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            return (request.Method.Method, path) switch
+            {
+                ("GET", "proxies") => StubHttpHandler.Json(json),
+                ("PUT", "proxies/PROXY") => new HttpResponseMessage(HttpStatusCode.NoContent),
+                ("GET", var p) when p.StartsWith("proxies/") && p.EndsWith("/delay") =>
+                    StubHttpHandler.Json(p.Contains("node-20")
+                        ? "{\"delay\":30}"
+                        : "{\"delay\":9999}"),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            };
+        });
+
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        var controller = new ClashVpnController(http, "PROXY");
+
+        var selected = await controller.SelectFastestNodeAsync();
+
+        Assert.Equal("node-20", selected);
+        Assert.Contains(handler.Requests, r => r.Path == "proxies/node-20/delay");
+    }
+
+    [Fact]
     public async Task SelectFastestNode_FallsBackToActualGroup_WhenConfiguredGroupMissing()
     {
         var handler = new StubHttpHandler((request, _) =>

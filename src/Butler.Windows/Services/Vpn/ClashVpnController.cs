@@ -201,12 +201,16 @@ public sealed class ClashVpnController : IVpnController, IDisposable
         if (target?.Proxy.All is null)
             return null;
 
-        var nodes = target.Proxy.All.Where(IsSelectableNode).Take(16).ToList();
+        // 扫描组里的全部节点，不再只看前 16 个；并发限制 16，避免几百个节点打爆核心。
+        var nodes = target.Proxy.All.Where(IsSelectableNode).ToList();
         if (nodes.Count == 0)
             return null;
 
+        _log?.Info($"VPN 测速：扫描 {nodes.Count} 个节点");
+        using var gate = new SemaphoreSlim(16);
         var measurements = await Task.WhenAll(nodes.Select(async node =>
         {
+            await gate.WaitAsync(ct);
             try
             {
                 var delay = await GetNodeDelayAsync(node, ct);
@@ -216,6 +220,10 @@ public sealed class ClashVpnController : IVpnController, IDisposable
             {
                 return (Node: node, Delay: int.MaxValue);
             }
+            finally
+            {
+                gate.Release();
+            }
         }));
 
         var best = measurements
@@ -224,7 +232,10 @@ public sealed class ClashVpnController : IVpnController, IDisposable
             .FirstOrDefault();
 
         if (best.Node is null)
+        {
+            _log?.Warn($"VPN 测速：{nodes.Count} 个节点都不可用");
             return null;
+        }
 
         var groupName = target.Name;
         if (!string.IsNullOrWhiteSpace(group)
