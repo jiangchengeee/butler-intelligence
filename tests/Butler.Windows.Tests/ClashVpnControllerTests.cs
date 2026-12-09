@@ -17,6 +17,18 @@ public class ClashVpnControllerTests
         }
         """;
 
+    private const string GlobalProxiesJson = """
+        {
+          "proxies": {
+            "GLOBAL": {
+              "type": "Selector",
+              "now": "node-a",
+              "all": ["node-a", "node-b", "DIRECT", "REJECT"]
+            }
+          }
+        }
+        """;
+
     private static (ClashVpnController Controller, StubHttpHandler Handler) Create()
     {
         var handler = new StubHttpHandler((request, body) =>
@@ -59,6 +71,54 @@ public class ClashVpnControllerTests
         var put = Assert.Single(handler.Requests.Where(r =>
             r.Method == HttpMethod.Put && r.Path == "proxies/PROXY"));
         Assert.Contains("node-b", put.Body);
+    }
+
+    [Fact]
+    public async Task SelectFastestNode_FallsBackToActualGroup_WhenConfiguredGroupMissing()
+    {
+        var handler = new StubHttpHandler((request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            return (request.Method.Method, path) switch
+            {
+                ("GET", "proxies") => StubHttpHandler.Json(GlobalProxiesJson),
+                ("GET", "proxies/node-a/delay") => StubHttpHandler.Json("{\"delay\":120}"),
+                ("GET", "proxies/node-b/delay") => StubHttpHandler.Json("{\"delay\":40}"),
+                ("PUT", "proxies/GLOBAL") => new HttpResponseMessage(HttpStatusCode.NoContent),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            };
+        });
+
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        var controller = new ClashVpnController(http, "PROXY");
+
+        var selected = await controller.SelectFastestNodeAsync("PROXY");
+
+        Assert.Equal("node-b", selected);
+        Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Put && r.Path == "proxies/GLOBAL");
+    }
+
+    [Fact]
+    public async Task SelectNode_RetriesActualGroup_WhenConfiguredGroupReturns404()
+    {
+        var handler = new StubHttpHandler((request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            return (request.Method.Method, path) switch
+            {
+                ("PUT", "proxies/PROXY") => new HttpResponseMessage(HttpStatusCode.NotFound),
+                ("PUT", "proxies/GLOBAL") => new HttpResponseMessage(HttpStatusCode.NoContent),
+                ("GET", "proxies") => StubHttpHandler.Json(GlobalProxiesJson),
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            };
+        });
+
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        var controller = new ClashVpnController(http, "PROXY");
+
+        await controller.SelectNodeAsync("PROXY", "node-a");
+
+        Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Put && r.Path == "proxies/GLOBAL");
     }
 
     [Fact]

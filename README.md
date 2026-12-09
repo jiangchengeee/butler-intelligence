@@ -102,7 +102,7 @@ dotnet build Butler.sln
 dotnet test Butler.sln
 ```
 
-当前：137 个测试（核心 40 + Windows 97）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
+当前：139 个测试（核心 40 + Windows 99）全部通过。Windows 测试覆盖前台切段、动作解析、空闲边沿、游戏识别、资源决策、进程安全边界、主动建议、学习助手、Clash 控制、设置持久化、内嵌 API。
 
 ## 架构
 

@@ -94,8 +94,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _vpn = new VpnService(
             () => Settings,
             log,
-            new ConfiguredVpnDetector(() => Settings, log),
             new FlClashVpnDetector(_processes, log, settings.VpnGroup),
+            new ConfiguredVpnDetector(() => Settings, log),
             new ClashVpnDetector(_processes, settings.VpnSecret, settings.VpnGroup, log),
             new V2rayNVpnDetector(_processes));
         _webMonitor = new WebStatusMonitor(new HttpWebStatusProbe(), _vpn, () => Settings, log);

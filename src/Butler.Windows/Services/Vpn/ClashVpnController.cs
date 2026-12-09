@@ -20,12 +20,19 @@ public sealed class ClashVpnController : IVpnController, IDisposable
     private readonly string _group;
     private readonly IAppLog? _log;
 
-    public ClashVpnController(HttpClient http, string group = "PROXY", IAppLog? log = null)
+    public ClashVpnController(
+        HttpClient http,
+        string group = "PROXY",
+        IAppLog? log = null,
+        string displayName = "Clash")
     {
         _http = http;
         _group = string.IsNullOrWhiteSpace(group) ? "PROXY" : group;
         _log = log;
+        DisplayName = string.IsNullOrWhiteSpace(displayName) ? "Clash" : displayName;
     }
+
+    public string DisplayName { get; }
 
     public static HttpClient CreateHttpClient(
         string baseUrl,
@@ -61,14 +68,33 @@ public sealed class ClashVpnController : IVpnController, IDisposable
     public async Task SelectNodeAsync(string group, string node, CancellationToken ct = default)
     {
         var target = string.IsNullOrWhiteSpace(group) ? _group : group;
-        using var response = await _http.PutAsJsonAsync(
-            $"proxies/{Uri.EscapeDataString(target)}",
+        using var response = await PutNodeAsync(target, node, ct);
+        if (response.IsSuccessStatusCode)
+        {
+            _log?.Info($"VPN 节点已切换：{target} -> {node}");
+            return;
+        }
+
+        // 配置里的组名（如 PROXY）在 FlClash 里可能不存在，回退到实际找到的组（如 GLOBAL）。
+        var proxies = await GetProxiesAsync(ct);
+        var actual = proxies is null ? null : FindGroup(proxies)?.Name;
+        if (actual is not null && !string.Equals(actual, target, StringComparison.OrdinalIgnoreCase))
+        {
+            using var retry = await PutNodeAsync(actual, node, ct);
+            retry.EnsureSuccessStatusCode();
+            _log?.Info($"VPN 节点已切换：{actual} -> {node}");
+            return;
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    private Task<HttpResponseMessage> PutNodeAsync(string group, string node, CancellationToken ct) =>
+        _http.PutAsJsonAsync(
+            $"proxies/{Uri.EscapeDataString(group)}",
             new { name = node },
             Json,
             ct);
-        response.EnsureSuccessStatusCode();
-        _log?.Info($"VPN 节点已切换：{target} -> {node}");
-    }
 
     public async Task SetEnabledAsync(bool enabled, CancellationToken ct = default)
     {
@@ -140,7 +166,13 @@ public sealed class ClashVpnController : IVpnController, IDisposable
         if (best.Node is null)
             return null;
 
-        var groupName = string.IsNullOrWhiteSpace(group) ? target.Name : group;
+        var groupName = target.Name;
+        if (!string.IsNullOrWhiteSpace(group)
+            && proxies is not null
+            && proxies.TryGetValue(group, out var requested)
+            && requested.All is { Count: > 1 })
+            groupName = group;
+
         await SelectNodeAsync(groupName, best.Node, ct);
         _log?.Info($"VPN 已选择最低延迟节点：{best.Node} ({best.Delay} ms)");
         return best.Node;

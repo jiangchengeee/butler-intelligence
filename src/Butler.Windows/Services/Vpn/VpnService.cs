@@ -46,7 +46,7 @@ public sealed class VpnService : IDisposable
             return Status;
         }
 
-        if (_controller is null || force || DateTimeOffset.UtcNow - _resolvedAt > TimeSpan.FromMinutes(3))
+        if (_controller is null || force || DateTimeOffset.UtcNow - _resolvedAt > TimeSpan.FromSeconds(60))
         {
             var previous = _controller;
             _controller = await _manager.ResolveAsync(ct);
@@ -83,8 +83,10 @@ public sealed class VpnService : IDisposable
                 {
                     var enabled = !string.Equals(status.Mode, "direct", StringComparison.OrdinalIgnoreCase);
                     Status = new VpnStatus(
-                        true, "Clash", enabled, status.Node, status.Mode,
-                        enabled ? $"节点：{status.Node ?? "未知"}（{status.Mode}）" : "直连模式");
+                        true, clash.DisplayName, enabled, status.Node, status.Mode,
+                        enabled
+                            ? $"{clash.DisplayName} · 节点：{status.Node ?? "未知"}（{status.Mode}）"
+                            : $"{clash.DisplayName} · 直连模式");
                 }
             }
             catch (Exception ex)
