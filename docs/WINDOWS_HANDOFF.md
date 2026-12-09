@@ -1,4 +1,4 @@
-# Butler Intelligence · Windows 开发交接文档
+﻿# Butler Intelligence · Windows 开发交接文档
 
 > 更新：2026-12-09。Windows 桌面层已落地并通过自检，本文档记录实现位置、验收状态和后续可做的事。
 
@@ -74,7 +74,7 @@
 - `TrayController`：显示悬浮窗、切状态、AI 权限、VPN（测速/开/关）、开机自启、退出。
 - `AutostartManager`：HKCU `Software\Microsoft\Windows\CurrentVersion\Run`，值名 `ButlerIntelligence`，命令带 `--background`。
 - 应用图标 `Assets/Butler.ico`：嵌入 exe、窗口、任务栏、托盘；`ShowInTaskbar=True`，最小化到任务栏，点任务栏恢复。
-- UI 空闲自动最小化：`MainWindow` 每分钟检查，`UiAutoMinimizeMinutes` 默认 720（12 小时），鼠标点击/按键/滚轮/激活窗口会重置；设置里有「半天没使用自动最小化」开关。
+- UI 空闲自动最小化：`MainWindow` 每分钟检查，`UiAutoMinimizeMinutes` 默认 3（分钟），鼠标点击/按键/滚轮/激活窗口会重置；设置里有「3 分钟没使用自动最小化」开关。
 - `scripts/create-shortcut.ps1`：生成桌面 `Butler.lnk`，图标取 exe 内嵌图标。
 
 ### 4.5 WPF 悬浮窗 ✅

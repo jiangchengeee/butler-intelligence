@@ -58,8 +58,8 @@ public sealed class AppSettings
 
     public int IdleMinutes { get; set; } = 15;
 
-    /// <summary>管家窗口多少分钟没有交互后自动最小化到任务栏；0 = 不自动最小化。默认半天（720 分钟）。</summary>
-    public int UiAutoMinimizeMinutes { get; set; } = 720;
+    /// <summary>管家窗口多少分钟没有交互后自动最小化到任务栏；0 = 不自动最小化。默认 3 分钟。</summary>
+    public int UiAutoMinimizeMinutes { get; set; } = 3;
     public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.PowerSaverAndMonitorOff;
 
     public int ForegroundPollSeconds { get; set; } = 5;

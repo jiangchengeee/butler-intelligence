@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Butler.Core.Models;
@@ -97,7 +97,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _settings.UiAutoMinimizeMinutes > 0;
         set
         {
-            var minutes = value ? 720 : 0;
+            var minutes = value ? 3 : 0;
             if (_settings.UiAutoMinimizeMinutes == minutes)
                 return;
             _settings.UiAutoMinimizeMinutes = minutes;
