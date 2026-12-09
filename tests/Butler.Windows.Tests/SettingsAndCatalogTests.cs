@@ -78,7 +78,7 @@ public class StateCatalogTests : IDisposable
         var catalog = new StateCatalog(settings, new SettingsStore(Path.Combine(_dir, "s.json")));
 
         Assert.Equal(AppSettings.BuiltInStates.Count, catalog.States.Count);
-        Assert.Equal("game", catalog.Current.Id);
+        Assert.Equal("daily", catalog.Current.Id);
     }
 
     [Fact]

@@ -75,7 +75,7 @@ public sealed class AppSettings
     /// <summary>检测到 FlClash 且没装 Clash Verge 时，自动安装 Clash Verge 并迁移 FlClash 配置。</summary>
     public bool ClashVergeAutoSetup { get; set; } = true;
 
-    public string CurrentStateId { get; set; } = "game";
+    public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 
     /// <summary>用户点过“不再提醒”的建议键；持久化，重启后也不会再问。</summary>
@@ -94,6 +94,9 @@ public sealed class AppSettings
 
     public static IReadOnlyList<StateDefinition> BuiltInStates { get; } = new[]
     {
+        new StateDefinition(
+            "daily", "日常", "默认状态：不主动调整电源和通知",
+            new List<ButlerAction>()),
         new StateDefinition(
             "game", "游戏", "高性能电源、关闭通知、释放显存",
             new List<ButlerAction>
