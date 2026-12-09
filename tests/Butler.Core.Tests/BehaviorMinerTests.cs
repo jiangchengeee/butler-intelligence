@@ -24,6 +24,7 @@ public class BehaviorMinerTests
         Assert.Equal(2, result.Count);
 
         var steam = Assert.Single(result, c => c.ForegroundApp == "Steam");
+        Assert.Equal("工作日", steam.DayKind);
         Assert.Equal("launch_app", steam.TopAction);
         Assert.Equal(4, steam.EventCount);
         Assert.Equal(3500, steam.TotalDurationMs);
@@ -60,6 +61,24 @@ public class BehaviorMinerTests
         var result = new BehaviorMiner(minEvents: 2, minConfidence: 0.6).Mine(events);
 
         Assert.Empty(result);
+    }
+
+    [Fact]
+    public void Separates_Weekend_From_Weekday()
+    {
+        var events = new[]
+        {
+            new BehaviorEvent(new DateTimeOffset(2026, 12, 9, 19, 30, 0, TimeSpan.Zero), "game", "launch_app", "x", "Steam", 1000),
+            new BehaviorEvent(new DateTimeOffset(2026, 12, 9, 19, 35, 0, TimeSpan.Zero), "game", "launch_app", "x", "Steam", 1000),
+            new BehaviorEvent(new DateTimeOffset(2026, 12, 12, 19, 30, 0, TimeSpan.Zero), "game", "launch_app", "x", "Steam", 1000),
+            new BehaviorEvent(new DateTimeOffset(2026, 12, 12, 19, 35, 0, TimeSpan.Zero), "game", "launch_app", "x", "Steam", 1000)
+        };
+
+        var result = new BehaviorMiner(minEvents: 2).Mine(events);
+
+        Assert.Equal(2, result.Count);
+        Assert.Contains(result, c => c.DayKind == "工作日");
+        Assert.Contains(result, c => c.DayKind == "周末");
     }
 
     private static BehaviorEvent Ev(int hour, int minute, string action, string app, long duration) =>

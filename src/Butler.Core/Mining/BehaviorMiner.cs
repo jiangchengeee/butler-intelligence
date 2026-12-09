@@ -2,7 +2,7 @@ using Butler.Core.Models;
 
 namespace Butler.Core.Mining;
 
-/// <summary>行为挖掘 v2：按「时段 + 前台程序」聚类，产出候选状态。</summary>
+/// <summary>行为挖掘 v3：按「工作日/周末 + 时段 + 前台程序」聚类，以时长占比作置信度。</summary>
 public sealed class BehaviorMiner
 {
     private readonly int _minEvents;
@@ -16,12 +16,12 @@ public sealed class BehaviorMiner
 
     public IReadOnlyList<CandidateState> Mine(IEnumerable<BehaviorEvent> events)
     {
-        var groups = new Dictionary<(int Hour, string App), Bucket>();
+        var groups = new Dictionary<(bool Weekend, int Hour, string App), Bucket>();
 
         foreach (var e in events)
         {
             var app = string.IsNullOrWhiteSpace(e.ForegroundApp) ? "未知程序" : e.ForegroundApp;
-            var key = (e.Timestamp.Hour, app);
+            var key = (IsWeekend(e.Timestamp), e.Timestamp.Hour, app);
 
             if (!groups.TryGetValue(key, out var bucket))
             {
@@ -30,14 +30,16 @@ public sealed class BehaviorMiner
             }
 
             bucket.Actions[e.ActionType] = bucket.Actions.GetValueOrDefault(e.ActionType) + 1;
+            bucket.ActionDurations[e.ActionType] = bucket.ActionDurations.GetValueOrDefault(e.ActionType) + e.DurationMs;
             bucket.OrderedActions.Add(e.ActionType);
-            bucket.DurationMs += e.DurationMs;
+            bucket.TotalDurationMs += e.DurationMs;
             bucket.Count++;
         }
 
         var result = new List<CandidateState>();
-        foreach (var ((hour, app), bucket) in groups
-                     .OrderBy(kv => kv.Key.Hour)
+        foreach (var ((weekend, hour, app), bucket) in groups
+                     .OrderBy(kv => kv.Key.Weekend)
+                     .ThenBy(kv => kv.Key.Hour)
                      .ThenBy(kv => kv.Key.App))
         {
             if (bucket.Count < _minEvents)
@@ -45,23 +47,32 @@ public sealed class BehaviorMiner
 
             var top = bucket.Actions.OrderByDescending(kv => kv.Value).First();
             var topRatio = (double)top.Value / bucket.Count;
-            if (topRatio < _minConfidence)
+            var confidence = bucket.TotalDurationMs > 0
+                ? (double)bucket.ActionDurations[top.Key] / bucket.TotalDurationMs
+                : topRatio;
+
+            if (confidence < _minConfidence)
                 continue;
 
+            var dayKind = weekend ? "周末" : "工作日";
             result.Add(new CandidateState(
-                Name: $"{TimeSlotName(hour)} · {app}",
+                Name: $"{dayKind} {TimeSlotName(hour)} · {app}",
+                DayKind: dayKind,
                 TimeSlot: $"{hour:D2}:00",
                 ForegroundApp: app,
                 TopAction: top.Key,
                 EventCount: bucket.Count,
-                TotalDurationMs: bucket.DurationMs,
+                TotalDurationMs: bucket.TotalDurationMs,
                 TopActionRatio: topRatio,
-                Confidence: topRatio,
+                Confidence: confidence,
                 TypicalSequence: MostFrequentBigram(bucket.OrderedActions)));
         }
 
         return result;
     }
+
+    private static bool IsWeekend(DateTimeOffset ts) =>
+        ts.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
 
     private static IReadOnlyList<string> MostFrequentBigram(List<string> actions)
     {
@@ -93,8 +104,9 @@ public sealed class BehaviorMiner
     private sealed class Bucket
     {
         public Dictionary<string, int> Actions { get; } = new();
+        public Dictionary<string, long> ActionDurations { get; } = new();
         public List<string> OrderedActions { get; } = new();
-        public long DurationMs { get; set; }
+        public long TotalDurationMs { get; set; }
         public int Count { get; set; }
     }
 }
