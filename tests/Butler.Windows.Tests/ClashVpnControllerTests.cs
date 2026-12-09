@@ -61,6 +61,33 @@ public class ClashVpnControllerTests
     }
 
     [Fact]
+    public async Task ListNodes_ExcludesSubscriptionInfoEntries()
+    {
+        const string json = """
+            {
+              "proxies": {
+                "PROXY": {
+                  "type": "Selector",
+                  "now": "node-a",
+                  "all": ["node-a", "剩余流量：20.54 GB", "套餐到期：长期有效", "DIRECT"]
+                }
+              }
+            }
+            """;
+
+        var handler = new StubHttpHandler((_, _) => StubHttpHandler.Json(json));
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        var controller = new ClashVpnController(http, "PROXY");
+
+        var nodes = await controller.ListNodesAsync();
+
+        Assert.Equal(new[] { "node-a" }, nodes);
+        Assert.True(ClashVpnController.IsRealNode("node-a"));
+        Assert.False(ClashVpnController.IsRealNode("剩余流量：20.54 GB"));
+        Assert.False(ClashVpnController.IsRealNode("套餐到期：长期有效"));
+    }
+
+    [Fact]
     public async Task SelectFastestNode_PicksLowestDelay_AndSelectsIt()
     {
         var (controller, handler) = Create();

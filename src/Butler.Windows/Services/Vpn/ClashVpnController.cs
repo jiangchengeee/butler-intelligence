@@ -298,13 +298,31 @@ public sealed class ClashVpnController : IVpnController, IDisposable
 
     public void Dispose() => _http.Dispose();
 
-    private static bool IsSelectableNode(string name) =>
-        !string.IsNullOrWhiteSpace(name)
-        && !name.Equals("DIRECT", StringComparison.OrdinalIgnoreCase)
-        && !name.Equals("REJECT", StringComparison.OrdinalIgnoreCase)
-        && !name.Equals("GLOBAL", StringComparison.OrdinalIgnoreCase)
-        && !name.Contains("DIRECT", StringComparison.OrdinalIgnoreCase)
-        && !name.Contains("REJECT", StringComparison.OrdinalIgnoreCase);
+    private static readonly string[] NonNodeMarkers =
+    {
+        "剩余流量", "套餐到期", "到期", "流量", "订阅", "官网", "客服", "重置", "过期",
+        "Traffic", "Expire", "剩余"
+    };
+
+    public static bool IsRealNode(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && IsSelectableNode(name);
+
+    private static bool IsSelectableNode(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+
+        if (name.Equals("DIRECT", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("REJECT", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("GLOBAL", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("DIRECT", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("REJECT", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // 订阅里的“剩余流量 / 套餐到期”是信息条目，不是节点，绝不能切过去。
+        return !NonNodeMarkers.Any(marker =>
+            name.Contains(marker, StringComparison.OrdinalIgnoreCase));
+    }
 
     private sealed record ProxiesResponse(Dictionary<string, ClashProxy>? Proxies);
 

@@ -65,6 +65,11 @@ public sealed class VpnAutoPolicy
         _notify = notify;
     }
 
+    /// <summary>最近 2 分钟是否停留在外网站点；只有这时才做网络探测/换节点。</summary>
+    public bool IsForeignActive =>
+        _lastSite is not null
+        && DateTimeOffset.Now - _lastForeignSeen < TimeSpan.FromMinutes(2);
+
     public static string? DetectSite(ForegroundInfo foreground)
     {
         var process = ForegroundAppClassifier.Normalize(foreground.ProcessName);
@@ -137,19 +142,32 @@ public sealed class VpnAutoPolicy
                 _autoEnabled = false;
                 _autoSite = null;
             }
+            else
+            {
+                // VPN 是开着的（包括上次遗留的），统一由按需策略接管：不在外网就关掉。
+                _autoEnabled = true;
+            }
 
             if (_autoEnabled
                 && status.Enabled
                 && settings.VpnIdleDisableMinutes > 0
-                && now - _lastForeignSeen >= TimeSpan.FromMinutes(settings.VpnIdleDisableMinutes))
+                && (_lastForeignSeen == DateTimeOffset.MinValue
+                    || now - _lastForeignSeen >= TimeSpan.FromMinutes(settings.VpnIdleDisableMinutes)))
             {
                 _autoEnabled = false;
                 _autoSite = null;
                 var message = await _vpn.SetEnabledAsync(false, ct);
                 if (!_vpn.Status.Enabled)
-                    _notify($"离开外网站点 {settings.VpnIdleDisableMinutes} 分钟，已自动关闭 VPN。");
+                {
+                    var reason = _lastForeignSeen == DateTimeOffset.MinValue
+                        ? "当前不在外网"
+                        : $"离开外网站点 {settings.VpnIdleDisableMinutes} 分钟";
+                    _notify($"{reason}，已自动关闭 VPN。");
+                }
                 else
+                {
                     _log.Warn($"自动关闭 VPN 失败：{message}");
+                }
             }
 
             return;
@@ -157,6 +175,7 @@ public sealed class VpnAutoPolicy
 
         if (status.Enabled)
         {
+            _autoEnabled = true;
             if (_autoEnabled)
                 _autoSite = site;
 

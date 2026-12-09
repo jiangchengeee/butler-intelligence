@@ -239,8 +239,18 @@ public sealed class VpnService : IDisposable
             if (string.IsNullOrWhiteSpace(status?.Node))
                 return null;
 
+            // 订阅信息条目（剩余流量/套餐到期）不是真节点，直接换掉。
+            if (!ClashVpnController.IsRealNode(status!.Node))
+            {
+                var real = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);
+                await RefreshAsync(force: true, ct);
+                return real is null
+                    ? "当前节点不是可用节点，且没有测到替代节点"
+                    : $"当前节点不是可用节点，已切换到 {real}";
+            }
+
             // 自动选择/节点选择这类是策略组，没有直接的 delay，交给组自己的 URLTest。
-            if (await clash.IsGroupAsync(status!.Node!, ct))
+            if (await clash.IsGroupAsync(status.Node!, ct))
                 return null;
 
             int delay;

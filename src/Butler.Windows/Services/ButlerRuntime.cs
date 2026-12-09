@@ -652,7 +652,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         // 只有 VPN 已经开着时才做“失败换节点”，VPN 关闭时交给按需策略决定是否开，
         // 避免国内网页访问 gstatic 失败就误开 VPN。
-        if (status.Detected && status.Enabled && Settings.VpnAutoAdjust)
+        // 只有正在看外网站点时才做网络探测/换节点；看抖音等国内页面不折腾节点。
+        if (status.Detected && status.Enabled && Settings.VpnAutoAdjust && _vpnPolicy.IsForeignActive)
             await _webMonitor.CheckAsync(ct);
     }
 
