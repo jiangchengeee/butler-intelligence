@@ -170,8 +170,8 @@
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="PinButton" Content="◎" Style="{StaticResource HeaderButton}"
-                                ToolTip="窗口置顶" Click="OnTogglePin" />
+                        <Button x:Name="PinButton" Content="{Binding PinIconText}" Style="{StaticResource HeaderButton}"
+                                ToolTip="{Binding PinTooltip}" Click="OnTogglePin" />
                         <Button Content="⚙" Style="{StaticResource HeaderButton}"
                                 ToolTip="设置" Click="OnToggleSettings" />
                         <Button Content="—" Style="{StaticResource HeaderButton}"

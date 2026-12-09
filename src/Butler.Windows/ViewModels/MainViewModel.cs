@@ -161,8 +161,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _settings.AlwaysOnTop = value;
             Save();
             Raise();
+            Raise(nameof(PinIconText));
+            Raise(nameof(PinTooltip));
         }
     }
+
+    public string PinIconText => _settings.AlwaysOnTop ? "◉" : "◎";
+
+    public string PinTooltip => _settings.AlwaysOnTop ? "已置顶，点一下取消置顶" : "窗口置顶";
 
     public bool IsAutoStart
     {
