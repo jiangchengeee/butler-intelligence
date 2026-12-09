@@ -55,6 +55,7 @@ public sealed class VpnAutoPolicy
     private string? _lastSite;
     private string? _autoSite;
     private bool _autoEnabled;
+    private bool _manualOverride;
 
     public VpnAutoPolicy(
         VpnService vpn,
@@ -72,6 +73,14 @@ public sealed class VpnAutoPolicy
     public bool IsForeignActive =>
         _lastSite is not null
         && DateTimeOffset.Now - _lastForeignSeen < TimeSpan.FromMinutes(2);
+
+    /// <summary>用户在界面/托盘手动开或关了 VPN：之后按需策略不再接管，直到下次自动开启。</summary>
+    public void MarkManualToggle(bool enabled)
+    {
+        _manualOverride = enabled;
+        _autoEnabled = false;
+        _autoSite = null;
+    }
 
     public static string? DetectSite(ForegroundInfo foreground)
     {
@@ -140,6 +149,19 @@ public sealed class VpnAutoPolicy
 
         if (site is null)
         {
+            // 用户手动开/关过 VPN：不接管、不自动关，尊重手动选择。
+            if (_manualOverride)
+            {
+                if (!status.Enabled)
+                {
+                    _manualOverride = false;
+                    _autoEnabled = false;
+                    _autoSite = null;
+                }
+
+                return;
+            }
+
             if (!status.Enabled)
             {
                 _autoEnabled = false;
@@ -240,6 +262,7 @@ public sealed class VpnAutoPolicy
         {
             _autoEnabled = true;
             _autoSite = site;
+            _manualOverride = false;
             _lastHealthCheck = DateTimeOffset.Now;
             _notify($"检测到 {site}，已自动开启 VPN；如果页面已经报错，刷新一下即可。");
 

@@ -298,8 +298,21 @@ public sealed class ButlerRuntime : IAsyncDisposable
             || text.Contains("网络不好", StringComparison.Ordinal)
             || text.Contains("网络卡", StringComparison.Ordinal))
         {
-            var message = await _vpn.SelectFastestAsync(ct);
+            // 用户主动要节点，就同时把 VPN 打开，避免“切了节点但显示未启用”的困惑。
+            var message = await SelectFastestVpnNodeAsync();
             return new ChatReply(message);
+        }
+
+        if (text.Contains("开vpn", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("打开vpn", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ChatReply(await _vpn.SetEnabledAsync(true, ct));
+        }
+
+        if (text.Contains("关vpn", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("关闭vpn", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ChatReply(await _vpn.SetEnabledAsync(false, ct));
         }
 
         if (text.Contains("clash", StringComparison.OrdinalIgnoreCase)
@@ -569,13 +582,24 @@ public sealed class ButlerRuntime : IAsyncDisposable
     public async Task<string> SelectFastestVpnNodeAsync()
     {
         var message = await _vpn.SelectFastestAsync();
+        if (!_vpn.Status.Enabled)
+        {
+            // 用户主动要节点 → 顺手把 VPN 打开，并标记为手动：不自动关。
+            _vpnPolicy.MarkManualToggle(true);
+            await _vpn.SetEnabledAsync(true);
+            message += "\nVPN 已同时开启（手动模式，不会自动关；说「关 VPN」或托盘关闭）。";
+        }
+
         AddChat("系统", message);
         return message;
     }
 
     public async Task<string> SetVpnEnabledAsync(bool enabled)
     {
+        _vpnPolicy.MarkManualToggle(enabled);
         var message = await _vpn.SetEnabledAsync(enabled);
+        if (enabled)
+            message += "\n手动模式：离开外网也不会自动关。";
         AddChat("系统", message);
         return message;
     }
