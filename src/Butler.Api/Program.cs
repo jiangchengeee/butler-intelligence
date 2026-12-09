@@ -11,11 +11,23 @@ var app = builder.Build();
 var dbPath = builder.Configuration["DbPath"] ?? "butler.db";
 using var store = new SqliteEventStore($"Data Source={dbPath}");
 
+var providers = new List<ILLMProvider>();
+
+if (builder.Configuration["Ollama:Enabled"] != "false")
+{
+    var ollamaUrl = builder.Configuration["Ollama:BaseUrl"] ?? "http://localhost:11434";
+    var ollamaModel = builder.Configuration["Ollama:Model"] ?? "qwen2.5:3b";
+    providers.Add(OllamaLLMProvider.Create(ollamaUrl, ollamaModel));
+}
+
 var deepseekKey = builder.Configuration["DeepSeek:ApiKey"]
     ?? Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY");
-ILLMProvider llm = string.IsNullOrWhiteSpace(deepseekKey)
-    ? new NullLLMProvider()
-    : DeepSeekLLMProvider.Create(deepseekKey);
+if (!string.IsNullOrWhiteSpace(deepseekKey))
+    providers.Add(DeepSeekLLMProvider.Create(deepseekKey));
+
+providers.Add(new NullLLMProvider());
+
+ILLMProvider llm = new FallbackLLMProvider(providers.ToArray());
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
