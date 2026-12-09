@@ -20,7 +20,7 @@
 | `tests/Butler.Core.Tests` | 核心 40 个测试 |
 | `tests/Butler.Windows.Tests` | Windows 81 个测试（纯逻辑，不依赖真实桌面） |
 
-构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 165 个测试全过。
+构建/测试：`dotnet build Butler.sln`、`dotnet test Butler.sln`，当前 179 个测试全过。
 
 ## 3. 核心抽象与 Windows 实现
 
@@ -107,6 +107,7 @@
 - `ConfiguredVpnDetector`：优先探测 `VpnControllerUrl`；`ClashVpnDetector`：按进程名 + 常见端口 9090/9097/9091/6170/9099；`V2rayNVpnDetector`：系统代理开关。
 - `WebStatusMonitor`：只在 VPN 已开启**且最近 2 分钟停留在外网站点**时探测 gstatic；每 20 秒一次，失败一次就切最低延迟节点（2 分钟冷却）。看抖音等国内页面不会探测/换节点。
 - 探测是异步的：失败返回时会**重新读取实时前台窗口**，如果已经切到抖音/国内页面，直接忽略这次失败，不换节点、不弹“网页加载失败”。
+- 通用“需要翻墙”识别：错误页标题（无法访问/ERR_/site can't be reached 等）或标题卡在裸域名 20 秒（`BareDomainOfTitle`）→ 自动开 VPN 并提示刷新，3 分钟冷却，不依赖网址名单。
 - `VpnAutoPolicy`：切到新的外网站点（GitHub/YouTube 等）时主动 `SelectFastestAsync` 全节点测速（同一站点 2 分钟内不重复），解决“gstatic 正常但 GitHub 慢”不换节点的问题。
 - 订阅信息条目（剩余流量/套餐到期/流量/到期等）会被 `IsSelectableNode` 过滤，不会切换过去。
 - `VpnService.EnsureHealthyAsync`：外网站点停留时每 60 秒检查当前节点延迟，>1500ms 自动换最低延迟；策略组（自动选择/节点选择）跳过直接测延迟。
@@ -207,7 +208,7 @@ powershell -ExecutionPolicy Bypass -File scripts/publish.ps1
 - [x] VPN 自动识别并切换节点 / 开关（Clash 系完整，v2rayN 仅系统代理）。
 - [x] 空闲降能耗 + 回来询问状态。
 - [x] 内嵌本地 API 可用。
-- [x] 165 个测试通过。
+- [x] 179 个测试通过。
 - [ ] 代码签名 / 安装包（可选，当前为绿色单文件）。
 - [ ] 浏览器插件上报网页失败（当前用 gstatic 探测近似）。
 - [ ] 锁屏/解锁事件监听（当前用空闲边沿检测唤醒）。

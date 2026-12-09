@@ -69,6 +69,14 @@ public sealed class VpnAutoPolicy
         @"\s*[-–—]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly HashSet<string> BrowserProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi"
+    };
+
+    public static bool IsBrowserProcess(string? process) =>
+        BrowserProcesses.Contains(ForegroundAppClassifier.Normalize(process));
+
     private readonly VpnService _vpn;
     private readonly Func<AppSettings> _settings;
     private readonly IAppLog _log;
@@ -78,6 +86,9 @@ public sealed class VpnAutoPolicy
     private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastHealthCheck = DateTimeOffset.MinValue;
     private DateTimeOffset _lastFastestAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastBlockedOpen = DateTimeOffset.MinValue;
+    private string? _bareDomainTitle;
+    private DateTimeOffset _bareDomainSince = DateTimeOffset.MinValue;
     private string? _lastFastestSite;
     private string? _lastSite;
     private string? _autoSite;
@@ -133,6 +144,39 @@ public sealed class VpnAutoPolicy
         return null;
     }
 
+    public static bool IsBlockedPageTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return false;
+
+        return BlockedPagePatterns.Any(p => p.IsMatch(title));
+    }
+
+    /// <summary>标题卡在“裸域名”（页面一直没加载出来）时返回该域名，否则 null。</summary>
+    public static string? BareDomainOfTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return null;
+
+        var clean = BrowserSuffix.Replace(title, string.Empty).Trim();
+        var match = BareDomainRegex.Match(clean);
+        return match.Success ? match.Value.ToLowerInvariant() : null;
+    }
+
+    private static readonly Regex BareDomainRegex = new(
+        @"^[a-z0-9][a-z0-9.-]*\.(com|net|org|io|dev|ai|co|me|app|xyz|info|cc|tv|top|site)$",
+        RegexOptions.IgnoreCase);
+
+    private static readonly Regex[] BlockedPagePatterns =
+    {
+        new("无法访问此网站|无法访问互联网|此网站无法访问", RegexOptions.IgnoreCase),
+        new("无法连接|连接已重置|连接超时|响应时间过长", RegexOptions.IgnoreCase),
+        new("检查你的网络|检查网络", RegexOptions.IgnoreCase),
+        new("ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_TIMED_OUT|ERR_SSL|ERR_QUIC", RegexOptions.IgnoreCase),
+        new("site can't be reached|this site can't be reached", RegexOptions.IgnoreCase),
+        new("网页无法打开|无法打开此页面|隐私设置错误", RegexOptions.IgnoreCase)
+    };
+
     /// <summary>用户明确说“打开 Google / 看 YouTube”时先开 VPN，再打开网页。</summary>
     public async Task EnsureForTextAsync(string text, CancellationToken ct = default)
     {
@@ -176,6 +220,55 @@ public sealed class VpnAutoPolicy
 
         if (site is null)
         {
+            // 通用兜底 1：错误页（打不开/连接被重置）。
+            // 通用兜底 2：标题一直卡在“裸域名”（页面加载不出来），持续 20 秒也算需要 VPN。
+            // 不用一个个网址加名单；3 分钟冷却避免反复弹。
+            var bare = BareDomainOfTitle(foreground.WindowTitle);
+            var blockedNow = IsBlockedPageTitle(foreground.WindowTitle);
+
+            if (IsBrowserProcess(foreground.ProcessName) && (blockedNow || bare is not null))
+            {
+                if (!blockedNow && bare is not null)
+                {
+                    if (!string.Equals(_bareDomainTitle, bare, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _bareDomainTitle = bare;
+                        _bareDomainSince = now;
+                        return;
+                    }
+
+                    if (now - _bareDomainSince < TimeSpan.FromSeconds(20))
+                        return; // 可能只是加载慢，再等等。
+                }
+
+                _bareDomainTitle = null;
+
+                if (now - _lastBlockedOpen >= TimeSpan.FromMinutes(3))
+                {
+                    _lastBlockedOpen = now;
+                    if (status.Enabled)
+                    {
+                        var fastest = await _vpn.SelectFastestAsync(ct);
+                        if (!string.IsNullOrWhiteSpace(fastest))
+                            _notify($"页面仍打不开，{fastest}。按 F5 刷新试试。");
+                    }
+                    else
+                    {
+                        _autoEnabled = true;
+                        _manualOverride = false;
+                        var message = await _vpn.SetEnabledAsync(true, ct);
+                        if (_vpn.Status.Enabled)
+                            _notify("检测到网页打不开（可能被墙），已自动开启 VPN；按 F5 或 Ctrl+R 刷新页面。");
+                        else
+                            _log.Warn($"为打不开的网页自动开 VPN 失败：{message}");
+                    }
+                }
+
+                return;
+            }
+
+            _bareDomainTitle = null;
+
             // 用户手动开/关过 VPN：不接管、不自动关，尊重手动选择。
             if (_manualOverride)
             {
