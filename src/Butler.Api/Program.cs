@@ -1,6 +1,7 @@
 using Butler.Core.Infrastructure;
 using Butler.Core.Models;
 using Butler.Core.Predictors;
+using Butler.Core.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -30,6 +31,16 @@ app.MapPost("/predict", (PredictRequest request) =>
         : Results.Ok(result);
 });
 
+app.MapPost("/intent", async (IntentRequest request) =>
+{
+    var service = new IntentService(new NullLLMProvider());
+    var result = await service.ResolveAsync(request.Input, request.States);
+    return result is null
+        ? Results.NotFound(new { reason = "intent not recognized" })
+        : Results.Ok(result);
+});
+
 app.Run();
 
 public sealed record PredictRequest(IReadOnlyList<string> Recent);
+public sealed record IntentRequest(string Input, IReadOnlyList<State> States);
