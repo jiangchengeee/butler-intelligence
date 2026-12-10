@@ -311,6 +311,10 @@ public sealed class ClashVergeSetupService
             return ClashVergeSetupOutcome.Failed;
         }
 
+        // 装好就连开机自启、开机设置一起配置好，不用用户再点任何东西。
+        RegisterClashVergeAutostart();
+        RemoveFlClashAutostart();
+
         progress?.Invoke("安装完成，正在把 FlClash 的订阅配置迁移过去…");
         WriteVergeConfig();
         MigrateFlClashProfile();
@@ -426,6 +430,8 @@ public sealed class ClashVergeSetupService
         Directory.CreateDirectory(_paths.DataDir);
         var yaml =
             "# Clash Verge Config（Butler 自动生成）\n" +
+            "language: zh\n" +
+            "theme_mode: system\n" +
             "enable_tun_mode: false\n" +
             "enable_auto_launch: true\n" +
             "enable_silent_start: true\n" +
@@ -433,8 +439,10 @@ public sealed class ClashVergeSetupService
             "enable_proxy_guard: false\n" +
             "enable_external_controller: true\n" +
             "verge_mixed_port: 7897\n" +
-            "language: zh\n" +
-            "theme_mode: system\n";
+            "verge_socks_port: 7898\n" +
+            "verge_port: 7899\n" +
+            "traffic_graph: true\n" +
+            "start_page: /\n";
         File.WriteAllText(Path.Combine(_paths.DataDir, "verge.yaml"), yaml, new UTF8Encoding(false));
     }
 

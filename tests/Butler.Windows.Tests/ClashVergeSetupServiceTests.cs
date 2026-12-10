@@ -92,7 +92,13 @@ public class ClashVergeSetupServiceTests : IDisposable
         var yaml = File.ReadAllText(Path.Combine(_paths.DataDir, "verge.yaml"));
         Assert.Contains("enable_external_controller: true", yaml);
         Assert.Contains("enable_auto_launch: true", yaml);
+        Assert.Contains("enable_silent_start: true", yaml);
+        Assert.Contains("enable_system_proxy: false", yaml);
+        Assert.Contains("enable_proxy_guard: false", yaml);
+        Assert.Contains("enable_tun_mode: false", yaml);
         Assert.Contains("verge_mixed_port: 7897", yaml);
+        Assert.Contains("verge_socks_port: 7898", yaml);
+        Assert.Contains("language: zh", yaml);
     }
 
     [Fact]
