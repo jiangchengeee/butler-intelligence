@@ -112,7 +112,10 @@ public partial class App : System.Windows.Application
 
             _window.Show();
             if (background || _settings.StartMinimized)
-                _window.Hide();
+            {
+                // 最小化到任务栏而不是隐藏：托盘和任务栏都有入口，点一下就能打开。
+                _window.WindowState = System.Windows.WindowState.Minimized;
+            }
 
             _log.Info($"界面已就绪（{(background ? "后台" : "前台")}启动）");
 

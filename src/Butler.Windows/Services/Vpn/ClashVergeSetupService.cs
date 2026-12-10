@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Butler.Windows.Infrastructure;
+using Microsoft.Win32;
 
 namespace Butler.Windows.Services.Vpn;
 
@@ -75,6 +76,79 @@ public sealed class ClashVergeSetupService
     public static bool IsFlClashProcessRunning() =>
         Process.GetProcesses().Any(p =>
             FlClashProcessNames.Contains(ForegroundAppClassifier.Normalize(p.ProcessName)));
+
+    public static bool IsClashVergeRunning() =>
+        Process.GetProcessesByName("clash-verge").Length > 0
+        || Process.GetProcessesByName("verge-mihomo").Length > 0;
+
+    /// <summary>装好后开机场景：确保 Clash Verge 在跑、抢回 VPN，关掉 FlClash。</summary>
+    public async Task<bool> EnsurePreferredAsync(Action<string>? progress, CancellationToken ct)
+    {
+        if (!IsInstalled())
+            return false;
+
+        RegisterClashVergeAutostart();
+        RemoveFlClashAutostart();
+
+        if (!IsClashVergeRunning())
+        {
+            progress?.Invoke("Clash Verge 已安装但没在运行，正在启动…");
+            StartApp();
+        }
+
+        var controllerOk = await WaitControllerAsync(ct);
+        if (controllerOk && IsFlClashProcessRunning())
+        {
+            progress?.Invoke("已切回 Clash Verge，正在关闭 FlClash…");
+            StopFlClash();
+        }
+
+        return controllerOk;
+    }
+
+    private void RegisterClashVergeAutostart()
+    {
+        try
+        {
+            var exe = InstalledExe();
+            if (exe is null)
+                return;
+
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            key?.SetValue("ClashVerge", $"\"{exe}\"");
+            _log.Info("已注册 Clash Verge 开机自启");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"注册 Clash Verge 开机自启失败：{ex.Message}");
+        }
+    }
+
+    private void RemoveFlClashAutostart()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            if (key is null)
+                return;
+
+            foreach (var name in key.GetValueNames())
+            {
+                if (key.GetValue(name) is string value
+                    && value.Contains("FlClash", StringComparison.OrdinalIgnoreCase))
+                {
+                    key.DeleteValue(name, throwOnMissingValue: false);
+                    _log.Info($"已移除 FlClash 开机自启项：{name}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"移除 FlClash 开机自启失败：{ex.Message}");
+        }
+    }
 
     /// <summary>找到随项目发布的安装包，并校验 SHA256；找不到或损坏返回 null。</summary>
     public string? FindInstaller()

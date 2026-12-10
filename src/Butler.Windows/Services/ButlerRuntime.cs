@@ -60,6 +60,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastSuggestionAt = DateTimeOffset.MinValue;
     private string? _lastSuggestionTitle;
     private DateTimeOffset _lastClashVergeSetupAttempt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastClashVergeEnsure = DateTimeOffset.MinValue;
     private bool _clashVergeSetupRunning;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
     private bool _localModelSetupRunning;
@@ -812,8 +813,37 @@ public sealed class ButlerRuntime : IAsyncDisposable
     }
 
     private async Task TryAutoSetupClashVergeAsync(VpnStatus status, CancellationToken ct)
-    {        if (_clashVergeSetupRunning || !Settings.ClashVergeAutoSetup || _clashVergeSetup.IsInstalled())
+    {
+        if (_clashVergeSetupRunning || !Settings.ClashVergeAutoSetup)
             return;
+
+        // 已安装：开机场景——Clash Verge 没自启/被 FlClash 抢了控制权，就拉回来。
+        if (_clashVergeSetup.IsInstalled())
+        {
+            if (DateTimeOffset.Now - _lastClashVergeEnsure < TimeSpan.FromMinutes(10))
+                return;
+
+            _lastClashVergeEnsure = DateTimeOffset.Now;
+            _clashVergeSetupRunning = true;
+            try
+            {
+                var preferred = await _clashVergeSetup.EnsurePreferredAsync(
+                    progress: message => AddChat("系统", message),
+                    ct);
+                if (preferred)
+                    await _vpn.RefreshAsync(force: true, ct);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("确保 Clash Verge 接管 VPN 失败", ex);
+            }
+            finally
+            {
+                _clashVergeSetupRunning = false;
+            }
+
+            return;
+        }
 
         if (DateTimeOffset.Now - _lastClashVergeSetupAttempt < TimeSpan.FromHours(12))
             return;
