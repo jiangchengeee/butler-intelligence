@@ -339,7 +339,7 @@ public sealed class VpnService : IDisposable
                 delay = int.MaxValue;
             }
 
-            if (delay <= 1500)
+            if (delay <= 2000)
                 return null;
 
             var node = await clash.SelectFastestNodeAsync(_settings().VpnGroup, ct);

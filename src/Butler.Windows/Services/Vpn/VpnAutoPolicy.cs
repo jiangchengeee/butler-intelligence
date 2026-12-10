@@ -116,11 +116,11 @@ public sealed class VpnAutoPolicy
     private DateTimeOffset _lastForeignSeen = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastHealthCheck = DateTimeOffset.MinValue;
-    private DateTimeOffset _lastFastestAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBlockedOpen = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBlockedRotate = DateTimeOffset.MinValue;
+    private DateTimeOffset _blockedRotateWindow = DateTimeOffset.MinValue;
+    private int _blockedRotateCount;
     private readonly Dictionary<string, (DateTimeOffset At, bool Reachable)> _directProbeCache = new();
-    private string? _lastFastestSite;
 
     private static readonly HttpClient DirectHttp = new(new System.Net.Http.SocketsHttpHandler
     {
@@ -278,14 +278,26 @@ public sealed class VpnAutoPolicy
                     var reachable = await ProbeDirectAsync(bare, ct);
                     if (reachable)
                         return;
+
+                    // VPN 已经开着，页面只是还没加载出来：不换节点、不打断现有连接。
+                    if (status.Enabled)
+                        return;
                 }
 
                 if (status.Enabled)
                 {
-                    // VPN 已开但页面仍打不开：换个区域节点（香港/新加坡/美国/台湾优先）再刷新。
-                    if (now - _lastBlockedRotate >= TimeSpan.FromSeconds(40))
+                    // 明确是错误页才考虑换区域节点；30 分钟窗口内最多换 3 次，
+                    // 防止把正在用的长连接（Codex/ChatGPT 等）反复打断。
+                    if (now - _blockedRotateWindow >= TimeSpan.FromMinutes(30))
+                    {
+                        _blockedRotateWindow = now;
+                        _blockedRotateCount = 0;
+                    }
+
+                    if (_blockedRotateCount < 3 && now - _lastBlockedRotate >= TimeSpan.FromSeconds(40))
                     {
                         _lastBlockedRotate = now;
+                        _blockedRotateCount++;
                         _lastForeignSeen = now; // 别在恢复期间被空闲策略关掉
                         var region = await _vpn.SelectRegionNodeAsync(ct);
                         _notify($"页面仍打不开，{region}。已自动刷新页面。");
@@ -377,22 +389,9 @@ public sealed class VpnAutoPolicy
             if (_autoEnabled)
                 _autoSite = site;
 
-            // 切到新的外网站点（GitHub/YouTube 等）时主动全节点测速，
-            // 避免“gstatic 能通但 GitHub 很慢”时一直不换节点。
-            if (!string.Equals(site, _lastFastestSite, StringComparison.OrdinalIgnoreCase)
-                && now - _lastFastestAt >= TimeSpan.FromMinutes(2))
-            {
-                _lastFastestSite = site;
-                _lastFastestAt = now;
-                var fastest = await _vpn.SelectFastestAsync(ct);
-                if (!string.IsNullOrWhiteSpace(fastest))
-                    _notify($"检测到 {site}，{fastest}");
-            }
-
-            // 已经开了 VPN 但节点很慢/挂了：最多每分钟检查一次，自动切最低延迟。
-            // 刚做过全节点测速时先跳过，避免同一分钟重复扫 40 多个节点。
-            if (now - _lastHealthCheck >= TimeSpan.FromSeconds(60)
-                && now - _lastFastestAt >= TimeSpan.FromSeconds(60))
+            // 切到新的外网站点不再全节点测速——会打断正在用的长连接（Codex/ChatGPT 等）。
+            // 只做定期健康检查：当前节点延迟超过阈值才换。
+            if (now - _lastHealthCheck >= TimeSpan.FromSeconds(60))
             {
                 _lastHealthCheck = now;
                 var health = await _vpn.EnsureHealthyAsync(ct);

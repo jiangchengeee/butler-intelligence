@@ -58,7 +58,7 @@ public sealed class WebStatusMonitor
             return;
         }
 
-        if (_failures < 1 || DateTimeOffset.UtcNow - _lastAdjust < TimeSpan.FromMinutes(2))
+        if (_failures < 1 || DateTimeOffset.UtcNow - _lastAdjust < TimeSpan.FromMinutes(4))
             return;
 
         _lastAdjust = DateTimeOffset.UtcNow;
