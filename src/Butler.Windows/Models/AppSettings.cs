@@ -87,6 +87,9 @@ public sealed class AppSettings
     /// <summary>用户点过“不再提醒”的建议键；持久化，重启后也不会再问。</summary>
     public List<string> DismissedSuggestionKeys { get; set; } = new();
 
+    /// <summary>已被用户关闭过、之后不再建议关闭的进程名（有些服务会自愈重启，反复关没意义）。</summary>
+    public List<string> SuppressedCloseApps { get; set; } = new();
+
     public List<string> GamingProcesses { get; set; } = new()
     {
         "cs2", "dota2", "valorant", "valorant-win64-shipping", "leagueclient", "league of legends",

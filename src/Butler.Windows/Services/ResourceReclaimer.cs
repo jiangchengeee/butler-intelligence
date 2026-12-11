@@ -36,6 +36,7 @@ public sealed class ResourceReclaimer
         "memory compression", "msedgewebview2", "kugou", "kugou8", "qqmusic", "cloudmusic",
         "clash", "clash-verge", "clash verge", "verge-mihomo", "mihomo", "flclash", "flclashcore",
         "v2ray", "v2rayn", "xray", "sing-box", "nekoray",
+        "l-connect-service", "l-connect", "lconnect", "lianli",
 
         // 开发运行时 / 终端 / 构建工具：关掉它们等于直接关掉用户的开发环境，
         // 尤其 node 往往还是 Butler / DSH / VS Code 的宿主进程。

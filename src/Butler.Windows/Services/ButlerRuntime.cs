@@ -590,6 +590,12 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (ok)
         {
+            if (string.Equals(action.Type, "close_app", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(action.Payload))
+            {
+                SuppressCloseApp(action.Payload);
+            }
+
             _services.Store.Append(new BehaviorEvent(
                 DateTimeOffset.Now, CurrentState.Id, action.Type, action.Payload,
                 string.IsNullOrWhiteSpace(_lastForeground) ? null : _lastForeground, 0));
@@ -866,7 +872,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             return;
 
         var proactive = _proactive.Generate(events, now, CurrentState.Name)
-            .FirstOrDefault(s => !IsDismissed(s));
+            .FirstOrDefault(s => !IsDismissed(s) && !IsSuppressedClose(s));
         if (proactive is not null)
         {
             RaiseSuggestion(proactive);
@@ -880,7 +886,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             .ToArray();
 
         var resource = _reclaimer.Scan(now, _lastForeground, startupNames)
-            .FirstOrDefault(s => !IsDismissed(s));
+            .FirstOrDefault(s => !IsDismissed(s) && !IsSuppressedClose(s));
         if (resource is not null)
         {
             RaiseSuggestion(resource);
@@ -1137,6 +1143,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
             var label = ActionLabel(prediction.Next);
             var last = events.LastOrDefault(e => e.ActionType == prediction.Next);
             var action = last is null ? null : new ButlerAction(last.ActionType, last.Payload);
+            if (action?.Type == "close_app" && IsSuppressedClosePayload(action.Payload))
+                return;
             var detail = PredictionTargetDetail(action);
 
             LastPrediction = $"{label}{detail}（{prediction.Probability:P0}）";
@@ -1326,6 +1334,44 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private static string SuggestionKey(ButlerSuggestion suggestion) =>
         string.IsNullOrWhiteSpace(suggestion.Key) ? suggestion.Title : suggestion.Key;
 
+    private bool IsSuppressedClose(ButlerSuggestion suggestion) =>
+        suggestion.Action?.Type == "close_app" && IsSuppressedClosePayload(suggestion.Action.Payload);
+
+    private bool IsSuppressedClosePayload(string? payload)
+    {
+        var name = ForegroundAppClassifier.Normalize(payload);
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+
+        lock (_settingsGate)
+        {
+            return Settings.SuppressedCloseApps is not null
+                   && Settings.SuppressedCloseApps.Contains(name, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private void SuppressCloseApp(string payload)
+    {
+        var name = ForegroundAppClassifier.Normalize(payload);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        var added = false;
+        lock (_settingsGate)
+        {
+            Settings.SuppressedCloseApps ??= new List<string>();
+            if (!Settings.SuppressedCloseApps.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                Settings.SuppressedCloseApps.Add(name);
+                SaveSettings();
+                added = true;
+            }
+        }
+
+        if (added)
+            AddChat("系统", $"「{name}」已经关过一次（有些服务会自动重启），以后不再建议关闭它。");
+    }
+
     private bool IsLearningWarmup(DateTimeOffset now, IReadOnlyList<BehaviorEvent>? events = null)
     {
         var hours = Math.Max(0, Settings.LearningWarmupHours);
@@ -1341,7 +1387,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private void RaiseSuggestion(ButlerSuggestion suggestion)
     {
-        if (IsLearningWarmup(DateTimeOffset.Now) || IsDismissed(suggestion))
+        if (IsLearningWarmup(DateTimeOffset.Now) || IsDismissed(suggestion) || IsSuppressedClose(suggestion))
             return;
 
         var now = DateTimeOffset.Now;
