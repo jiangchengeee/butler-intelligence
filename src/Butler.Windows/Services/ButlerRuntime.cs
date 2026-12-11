@@ -297,7 +297,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     {
         var text = (input ?? string.Empty).Trim();
         if (text.Length == 0)
-            return new ChatReply("说点什么吧，比如「我想打游戏」。");
+            return RuleReply("说点什么吧，比如「我想打游戏」。");
 
         // 有一道待判的自测题：先判断是不是在答题，是就判分并清掉，不是再往下走。
         if (_pendingQuiz is not null)
@@ -343,7 +343,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                     url, 5, progress => AddChat("系统", progress), importTimeout.Token);
 
                 if (added == 0)
-                    return new ChatReply(message);
+                    return RuleReply(message);
 
                 var first = _quizKnowledge.Sources
                     .FirstOrDefault(s => string.Equals(s.Url, url, StringComparison.OrdinalIgnoreCase))
@@ -353,15 +353,17 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 {
                     _pendingQuiz = ToQuiz(first);
                     _pendingKnowledgeQuestion = first;
-                    return new ChatReply($"{message}\n\n{FormatQuiz(_pendingQuiz)}");
+                    return new ChatReply(
+                        $"{message}\n\n{FormatQuiz(_pendingQuiz)}" +
+                        "\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
                 }
 
-                return new ChatReply(message);
+                return RuleReply(message);
             }
         }
 
         if (text.Contains("题库", StringComparison.Ordinal) && !text.Contains("出题", StringComparison.Ordinal))
-            return new ChatReply(_quizKnowledge.Summary());
+            return RuleReply(_quizKnowledge.Summary());
 
         if (text.Contains("随机出题", StringComparison.Ordinal) || text.Contains("来道题", StringComparison.Ordinal))
         {
@@ -370,10 +372,12 @@ public sealed class ButlerRuntime : IAsyncDisposable
             {
                 _pendingQuiz = ToQuiz(random);
                 _pendingKnowledgeQuestion = random;
-                return new ChatReply($"从题库抽一道：\n\n{FormatQuiz(_pendingQuiz)}");
+                return new ChatReply(
+                    $"从题库抽一道：\n\n{FormatQuiz(_pendingQuiz)}" +
+                    "\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
             }
 
-            return new ChatReply("题库还是空的。可以对我说「出题 <网址>」，例如「出题 https://xiaolincoding.com/interview/cpp.html」。");
+            return RuleReply("题库还是空的。可以对我说「出题 <网址>」，例如「出题 https://xiaolincoding.com/interview/cpp.html」。");
         }
 
         // 明确提到 Google/YouTube 等外网站点时，先把 VPN 打开。
@@ -385,28 +389,28 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             // 用户主动要节点，就同时把 VPN 打开，避免“切了节点但显示未启用”的困惑。
             var message = await SelectFastestVpnNodeAsync();
-            return new ChatReply(message);
+            return RuleReply(message);
         }
 
         if (text.Contains("开vpn", StringComparison.OrdinalIgnoreCase)
             || text.Contains("打开vpn", StringComparison.OrdinalIgnoreCase))
         {
-            return new ChatReply(await _vpn.SetEnabledAsync(true, ct));
+            return RuleReply(await _vpn.SetEnabledAsync(true, ct));
         }
 
         if (text.Contains("关vpn", StringComparison.OrdinalIgnoreCase)
             || text.Contains("关闭vpn", StringComparison.OrdinalIgnoreCase))
         {
-            return new ChatReply(await _vpn.SetEnabledAsync(false, ct));
+            return RuleReply(await _vpn.SetEnabledAsync(false, ct));
         }
 
         if (text.Contains("clash", StringComparison.OrdinalIgnoreCase)
             && (text.Contains("装", StringComparison.Ordinal) || text.Contains("安装", StringComparison.Ordinal)))
         {
             if (_clashVergeSetupRunning)
-                return new ChatReply("正在安装 Clash Verge，稍等。");
+                return RuleReply("正在安装 Clash Verge，稍等。");
             if (_clashVergeSetup.IsInstalled())
-                return new ChatReply("Clash Verge 已经安装。");
+                return RuleReply("Clash Verge 已经安装。");
 
             _clashVergeSetupRunning = true;
             try
@@ -418,10 +422,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 if (outcome == ClashVergeSetupOutcome.Installed)
                 {
                     await ApplyClashVergeSettingsAsync(ct);
-                    return new ChatReply("Clash Verge 已装好，FlClash 配置已迁移。");
+                    return RuleReply("Clash Verge 已装好，FlClash 配置已迁移。");
                 }
 
-                return new ChatReply("安装没有完成，看上面的提示。");
+                return RuleReply("安装没有完成，看上面的提示。");
             }
             finally
             {
@@ -446,7 +450,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (IsClarification(text))
         {
-            return new ChatReply(
+            return RuleReply(
                 "简单说：我是帮你管 Windows 的管家。\n\n" +
                 "能做的事：开/关 VPN、切节点、切游戏/学习/工作/休息、清缓存、" +
                 "关长期没用的后台程序，以及记录习惯后给建议。\n\n" +
@@ -455,7 +459,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (IsGreeting(text))
         {
-            return new ChatReply(
+            return RuleReply(
                 "你好呀，我是 Butler。想做什么直接说就行：\n\n" +
                 "• 开/关 VPN、换节点\n" +
                 "• 切状态：「我想学习」「我想打游戏」\n" +
@@ -465,7 +469,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (IsSelfIntroQuestion(text))
         {
-            return new ChatReply(
+            return RuleReply(
                 "我是 Butler，一个本地 Windows 智能管家。\n\n" +
                 "我能：\n" +
                 "1. 按需开关 VPN、切最低延迟节点；\n" +
@@ -476,10 +480,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
 
         if (text.Contains("节点", StringComparison.Ordinal))
-            return new ChatReply($"VPN 状态：{_vpn.Status.Message}。你可以在托盘菜单里让我测速并切换最低延迟节点。");
+            return RuleReply($"VPN 状态：{_vpn.Status.Message}。你可以在托盘菜单里让我测速并切换最低延迟节点。");
 
         if (text.Contains("VPN", StringComparison.OrdinalIgnoreCase))
-            return new ChatReply($"VPN 状态：{_vpn.Status.Message}");
+            return RuleReply($"VPN 状态：{_vpn.Status.Message}");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -495,13 +499,13 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 {
                     var state = _catalog.States.FirstOrDefault(s => s.Id == intent.StateId);
                     if (state is null)
-                        return new ChatReply("我识别到了状态，但找不到它的定义。");
+                        return RuleReply("我识别到了状态，但找不到它的定义。");
 
                     if (state.Id == CurrentState.Id)
-                        return new ChatReply($"你已经在「{state.Name}」状态了。");
+                        return RuleReply($"你已经在「{state.Name}」状态了。");
 
                     return new ChatReply(
-                        $"听起来你想进入「{state.Name}」。点下面的按钮确认切换。",
+                        $"听起来你想进入「{state.Name}」。点下面的按钮确认切换。\n\n（来源：Butler 规则）",
                         new ButlerSuggestion(
                             ButlerSuggestionKind.SwitchState,
                             $"切换到「{state.Name}」",
@@ -529,13 +533,15 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 ? "本地模型 qwen2.5:3b"
                 : deepSeekReady
                     ? "DeepSeek"
-                    : null;
-            return new ChatReply(source is null ? reply : reply + $"\n\n（由 {source} 回答）");
+                    : "规则（未接入模型）";
+            return new ChatReply(WithSource(reply, source));
         }
 
         return new ChatReply(
-            "我还没完全听懂。你可以说「我想学习」「打开 B 站」「清理缓存」，" +
-            "或者直接说「关机」——不过关机需要你二次确认。");
+            WithSource(
+                "我还没完全听懂。你可以说「我想学习」「打开 B 站」「清理缓存」，" +
+                "或者直接说「关机」——不过关机需要你二次确认。",
+                "Butler 规则"));
     }
 
     public async Task<bool> ExecuteSuggestionAsync(
@@ -562,7 +568,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
                     : ToQuiz(known);
                 _pendingQuiz = quiz;
                 _pendingKnowledgeQuestion = known;
-                AddChat("Butler", FormatQuiz(quiz));
+                var quizSource = known is null
+                    ? $"题目由 {ModelLabel()} 生成"
+                    : "题目来源：本地题库；判分由 Butler 规则完成";
+                AddChat("Butler", $"{FormatQuiz(quiz)}\n\n（{quizSource}）");
                 return true;
 
             case ButlerSuggestionKind.Resume:
@@ -1220,7 +1229,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _lastAutoQuizAt = now;
         _pendingQuiz = ToQuiz(question);
         _pendingKnowledgeQuestion = question;
-        AddChat("Butler", $"学习一会儿了，来道题巩固一下（来自本地题库）：\n\n{FormatQuiz(_pendingQuiz)}");
+        AddChat("Butler",
+            $"学习一会儿了，来道题巩固一下（来自本地题库）：\n\n{FormatQuiz(_pendingQuiz)}" +
+            "\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
     }
 
     private void HandleLearningEvent(LearningEvent learningEvent)
@@ -1428,7 +1439,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private ChatReply OpenCommand(string target)
     {
         if (string.IsNullOrWhiteSpace(target))
-            return new ChatReply("要打开什么？");
+            return RuleReply("要打开什么？");
 
         var url = KnownUrl(target);
         if (url is null && Uri.TryCreate(target, UriKind.Absolute, out var uri)
@@ -1440,7 +1451,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             : new ButlerAction("launch_app", target);
 
         return new ChatReply(
-            $"好的，要我现在打开「{target}」吗？",
+            $"好的，要我现在打开「{target}」吗？\n\n（来源：Butler 规则）",
             new ButlerSuggestion(
                 ButlerSuggestionKind.Proactive,
                 $"打开「{target}」",
@@ -1451,7 +1462,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     }
 
     private static ChatReply ConfirmAction(string name, ButlerAction action) =>
-        new($"「{name}」属于高风险操作，我不会自动执行。确认后才会动手。",
+        new($"「{name}」属于高风险操作，我不会自动执行。确认后才会动手。\n\n（来源：Butler 规则）",
             new ButlerSuggestion(
                 ButlerSuggestionKind.Proactive,
                 name,
@@ -1491,6 +1502,22 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private static Quiz ToQuiz(KnowledgeQuestion question) =>
         new(question.Question, question.Options, question.AnswerIndex, question.Explanation);
 
+    private static string WithSource(string text, string source) =>
+        text + $"\n\n（来源：{source}）";
+
+    private ChatReply RuleReply(string text) => new(WithSource(text, "Butler 规则"));
+
+    private string ModelLabel()
+    {
+        if (_localModel.StatusText.Contains("就绪", StringComparison.Ordinal))
+            return "本地模型 qwen2.5:3b";
+
+        var deepSeekReady = !string.IsNullOrWhiteSpace(Settings.DeepSeekApiKey)
+                            || !string.IsNullOrWhiteSpace(
+                                Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY"));
+        return deepSeekReady ? "DeepSeek" : "规则（未接入模型）";
+    }
+
     private static string FormatQuiz(Quiz quiz)
     {
         if (!quiz.IsMultipleChoice)
@@ -1520,7 +1547,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         return null;
     }
 
-    private static ChatReply GradeQuiz(Quiz quiz, int? choice)
+    private ChatReply GradeQuiz(Quiz quiz, int? choice)
     {
         if (quiz.IsMultipleChoice && choice is not null)
         {
@@ -1530,15 +1557,16 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 ? string.Empty
                 : $"\n\n解析：{quiz.Explanation}";
 
-            return choice.Value == correct
-                ? new ChatReply($"答对了 ✅ 正确答案是 {correct + 1}. {correctText}{explanation}")
-                : new ChatReply($"答错了 ❌ 正确答案是 {correct + 1}. {correctText}{explanation}");
+            var verdict = choice.Value == correct
+                ? $"答对了 ✅ 正确答案是 {correct + 1}. {correctText}"
+                : $"答错了 ❌ 正确答案是 {correct + 1}. {correctText}";
+            return new ChatReply(WithSource(verdict + explanation, "Butler 规则判分（未调用模型）"));
         }
 
         var hint = string.IsNullOrWhiteSpace(quiz.Explanation)
             ? string.Empty
             : $"\n\n自查点：{quiz.Explanation}";
-        return new ChatReply($"收到你的答案。{hint}");
+        return new ChatReply(WithSource($"收到你的答案。{hint}", "Butler 规则（未调用模型）"));
     }
 
     private static bool IsCommandText(string text) =>
