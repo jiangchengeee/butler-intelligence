@@ -1062,17 +1062,19 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
             _lastPredictionAt = now;
             var label = ActionLabel(prediction.Next);
-            LastPrediction = $"{label}（{prediction.Probability:P0}）";
-
             var last = events.LastOrDefault(e => e.ActionType == prediction.Next);
             var action = last is null ? null : new ButlerAction(last.ActionType, last.Payload);
+            var detail = PredictionTargetDetail(action);
+
+            LastPrediction = $"{label}{detail}（{prediction.Probability:P0}）";
+
             var risk = action is null
                 ? RiskLevel.Medium
                 : SystemActionPlanner.Plan(action).Risk;
 
             RaiseSuggestion(new ButlerSuggestion(
                 ButlerSuggestionKind.Prediction,
-                $"猜你想{label}",
+                $"猜你想{label}{detail}",
                 $"根据你最近的操作，有 {prediction.Probability:P0} 的概率下一步是这个。",
                 action,
                 prediction.Probability,
@@ -1421,6 +1423,18 @@ public sealed class ButlerRuntime : IAsyncDisposable
         "foreground" => "使用程序",
         _ => action
     };
+
+    private static string PredictionTargetDetail(ButlerAction? action)
+    {
+        if (action is null || string.IsNullOrWhiteSpace(action.Payload))
+            return string.Empty;
+
+        return action.Type switch
+        {
+            "close_app" or "launch_app" or "open_url" => $"：{Trim(action.Payload)}",
+            _ => string.Empty
+        };
+    }
 
     private static string? KnownUrl(string target)
     {
