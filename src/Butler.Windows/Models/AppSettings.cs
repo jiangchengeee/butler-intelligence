@@ -90,6 +90,9 @@ public sealed class AppSettings
     /// <summary>已被用户关闭过、之后不再建议关闭的进程名（有些服务会自愈重启，反复关没意义）。</summary>
     public List<string> SuppressedCloseApps { get; set; } = new();
 
+    /// <summary>已经提示过的候选状态名，避免每 30 分钟重复弹同一条。</summary>
+    public List<string> SuggestedCandidateNames { get; set; } = new();
+
     public List<string> GamingProcesses { get; set; } = new()
     {
         "cs2", "dota2", "valorant", "valorant-win64-shipping", "leagueclient", "league of legends",

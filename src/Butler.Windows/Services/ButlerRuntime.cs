@@ -688,7 +688,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (!_catalog.AddCustom(state))
             return false;
 
-        AddChat("Butler", $"已添加状态「{trimmed}」。它现在还没有操作序列，后续可以补上。");
+        AddChat("Butler",
+            $"已添加状态「{trimmed}」。它目前没有操作序列，切换过去只会是一个空状态；" +
+            "需要的话在设置里给它补动作，或者直接忽略它。");
         return true;
     }
 
@@ -1200,12 +1202,21 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var candidate = candidates
-                .Where(c => c.Confidence >= 0.6 && !existing.Contains(c.Name))
+                .Where(c => c.Confidence >= 0.6
+                            && c.TopAction is not ("foreground" or "idle" or "gaming")
+                            && !existing.Contains(c.Name)
+                            && !Settings.SuggestedCandidateNames.Contains(c.Name, StringComparer.OrdinalIgnoreCase))
                 .OrderByDescending(c => c.Confidence)
                 .FirstOrDefault();
 
             if (candidate is null)
                 return;
+
+            lock (_settingsGate)
+            {
+                Settings.SuggestedCandidateNames.Add(candidate.Name);
+                SaveSettings();
+            }
 
             RaiseSuggestion(new ButlerSuggestion(
                 ButlerSuggestionKind.AddState,
