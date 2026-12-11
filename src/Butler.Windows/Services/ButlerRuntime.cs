@@ -563,33 +563,23 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
+                // 只从本地题库出题（题库内容来自成功抓取的页面）。
+                // 抓不到正文 / 没有对应主题时宁可不问，也不凭空编题。
                 var known = await _quizKnowledge.PickForContextAsync(_lastTitle, CancellationToken.None);
-                if (known is null && !QuizKnowledgeService.HasKnownTopic(_lastTitle))
+                if (known is null)
                 {
                     AddChat("Butler",
-                        "这门课我还没导入题库内容，没法按课程知识点出题。\n\n" +
-                        "可以先说「出题 <课程网址>」，把课程页或文章导入题库，我再按内容出题。\n\n" +
+                        "题库里还没有这门课的内容（或课程页抓不到正文），我不会凭空出题。\n\n" +
+                        "先把能抓到的课程资料/文章导入题库：「出题 <网址>」。\n\n" +
                         "（来源：Butler 规则）");
                     return true;
                 }
 
-                var quiz = known is null
-                    ? await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle)
-                    : ToQuiz(known);
-                if (quiz is null)
-                {
-                    AddChat("Butler",
-                        "这次没生成出靠谱的题目（模型拒答或内容不足）。\n\n" +
-                        "建议先把课程页导入题库：「出题 <课程网址>」。\n\n" +
-                        "（来源：Butler 规则）");
-                    return true;
-                }
+                var quiz = ToQuiz(known);
                 _pendingQuiz = quiz;
                 _pendingKnowledgeQuestion = known;
-                var quizSource = known is null
-                    ? $"题目由 {ModelLabel()} 生成"
-                    : "题目来源：本地题库；判分由 Butler 规则完成";
-                AddChat("Butler", $"{FormatQuiz(quiz)}\n\n（{quizSource}）");
+                AddChat("Butler",
+                    $"{FormatQuiz(quiz)}\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
                 return true;
 
             case ButlerSuggestionKind.Resume:
