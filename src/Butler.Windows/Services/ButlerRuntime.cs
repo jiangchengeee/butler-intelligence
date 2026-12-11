@@ -62,6 +62,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastClashVergeSetupAttempt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastClashVergeEnsure = DateTimeOffset.MinValue;
     private bool _clashVergeSetupRunning;
+    private Quiz? _pendingQuiz;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
     private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
@@ -293,6 +294,27 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (text.Length == 0)
             return new ChatReply("说点什么吧，比如「我想打游戏」。");
 
+        // 有一道待判的自测题：先判断是不是在答题，是就判分并清掉，不是再往下走。
+        if (_pendingQuiz is not null)
+        {
+            if (_pendingQuiz.IsMultipleChoice)
+            {
+                var choice = ParseChoice(text, _pendingQuiz.Options.Count);
+                if (choice is not null)
+                {
+                    var quiz = _pendingQuiz;
+                    _pendingQuiz = null;
+                    return GradeQuiz(quiz, choice.Value);
+                }
+            }
+            else if (!IsCommandText(text))
+            {
+                var quiz = _pendingQuiz;
+                _pendingQuiz = null;
+                return GradeQuiz(quiz, null);
+            }
+        }
+
         // 明确提到 Google/YouTube 等外网站点时，先把 VPN 打开。
         await _vpnPolicy.EnsureForTextAsync(text, ct);
 
@@ -474,6 +496,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
             case ButlerSuggestionKind.LearningQuiz:
                 var quiz = await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle);
+                _pendingQuiz = quiz;
                 AddChat("Butler", FormatQuiz(quiz));
                 return true;
 
@@ -1341,6 +1364,50 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         return string.Join(Environment.NewLine, lines);
     }
+
+    private static int? ParseChoice(string text, int optionCount)
+    {
+        var t = text.Trim().TrimEnd('.', '、', ')', '）', '。');
+        if (int.TryParse(t, out var number) && number >= 1 && number <= optionCount)
+            return number - 1;
+
+        if (t.Length == 1 && char.IsLetter(t[0]))
+        {
+            var letter = char.ToUpperInvariant(t[0]);
+            if (letter >= 'A' && letter < 'A' + optionCount)
+                return letter - 'A';
+        }
+
+        return null;
+    }
+
+    private static ChatReply GradeQuiz(Quiz quiz, int? choice)
+    {
+        if (quiz.IsMultipleChoice && choice is not null)
+        {
+            var correct = quiz.AnswerIndex!.Value;
+            var correctText = quiz.Options[correct];
+            var explanation = string.IsNullOrWhiteSpace(quiz.Explanation)
+                ? string.Empty
+                : $"\n\n解析：{quiz.Explanation}";
+
+            return choice.Value == correct
+                ? new ChatReply($"答对了 ✅ 正确答案是 {correct + 1}. {correctText}{explanation}")
+                : new ChatReply($"答错了 ❌ 正确答案是 {correct + 1}. {correctText}{explanation}");
+        }
+
+        var hint = string.IsNullOrWhiteSpace(quiz.Explanation)
+            ? string.Empty
+            : $"\n\n自查点：{quiz.Explanation}";
+        return new ChatReply($"收到你的答案。{hint}");
+    }
+
+    private static bool IsCommandText(string text) =>
+        new[]
+        {
+            "换节点", "网络不好", "网络卡", "开vpn", "关vpn", "打开", "关机", "重启", "锁屏",
+            "清理", "缓存", "节点", "vpn", "clash", "你是谁", "你能干", "没听懂", "安装"
+        }.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
 
     private static string ActionLabel(string action) => action switch
     {
