@@ -65,6 +65,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastClashVergeEnsure = DateTimeOffset.MinValue;
     private bool _clashVergeSetupRunning;
     private Quiz? _pendingQuiz;
+    private KnowledgeQuestion? _pendingKnowledgeQuestion;
+    private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
     private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
@@ -306,7 +308,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 if (choice is not null)
                 {
                     var quiz = _pendingQuiz;
+                    var knowledgeQuestion = _pendingKnowledgeQuestion;
                     _pendingQuiz = null;
+                    _pendingKnowledgeQuestion = null;
+                    if (knowledgeQuestion is not null)
+                        _quizKnowledge.RecordResult(knowledgeQuestion, choice.Value == quiz.AnswerIndex);
                     return GradeQuiz(quiz, choice.Value);
                 }
             }
@@ -346,6 +352,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 if (first is not null)
                 {
                     _pendingQuiz = ToQuiz(first);
+                    _pendingKnowledgeQuestion = first;
                     return new ChatReply($"{message}\n\n{FormatQuiz(_pendingQuiz)}");
                 }
 
@@ -358,10 +365,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (text.Contains("随机出题", StringComparison.Ordinal) || text.Contains("来道题", StringComparison.Ordinal))
         {
-            var random = _quizKnowledge.RandomQuestion();
+            var random = _quizKnowledge.PickForContext(_lastTitle) ?? _quizKnowledge.RandomQuestion();
             if (random is not null)
             {
                 _pendingQuiz = ToQuiz(random);
+                _pendingKnowledgeQuestion = random;
                 return new ChatReply($"从题库抽一道：\n\n{FormatQuiz(_pendingQuiz)}");
             }
 
@@ -548,11 +556,12 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
-                var known = _quizKnowledge.RandomQuestion();
+                var known = _quizKnowledge.PickForContext(_lastTitle) ?? _quizKnowledge.RandomQuestion();
                 var quiz = known is null
                     ? await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle)
                     : ToQuiz(known);
                 _pendingQuiz = quiz;
+                _pendingKnowledgeQuestion = known;
                 AddChat("Butler", FormatQuiz(quiz));
                 return true;
 
@@ -814,6 +823,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var idle = _idleDetector.GetIdleDuration();
         foreach (var learningEvent in _learning.Observe(now, info, idle))
             HandleLearningEvent(learningEvent);
+
+        var category = ForegroundAppClassifier.Classify(info.ProcessName, info.WindowTitle).Category;
+        if (category is ForegroundCategory.VideoLearning
+            or ForegroundCategory.CodeEditor
+            or ForegroundCategory.AlgorithmPractice)
+        {
+            MaybeAutoQuiz(now, info.WindowTitle);
+        }
 
         await Task.CompletedTask;
     }
@@ -1179,6 +1196,23 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             _log.Warn($"挖掘候选状态失败：{ex.Message}");
         }
+    }
+
+    private void MaybeAutoQuiz(DateTimeOffset now, string title)
+    {
+        if (Settings.AutoQuizMinutes <= 0 || _pendingQuiz is not null)
+            return;
+        if (now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
+            return;
+
+        var question = _quizKnowledge.PickForContext(title);
+        if (question is null)
+            return;
+
+        _lastAutoQuizAt = now;
+        _pendingQuiz = ToQuiz(question);
+        _pendingKnowledgeQuestion = question;
+        AddChat("Butler", $"学习一会儿了，来道题巩固一下（来自本地题库）：\n\n{FormatQuiz(_pendingQuiz)}");
     }
 
     private void HandleLearningEvent(LearningEvent learningEvent)

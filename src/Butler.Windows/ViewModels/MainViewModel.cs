@@ -138,6 +138,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public bool AutoQuiz
+    {
+        get => _settings.AutoQuizMinutes > 0;
+        set
+        {
+            var minutes = value ? 15 : 0;
+            if (_settings.AutoQuizMinutes == minutes)
+                return;
+            _settings.AutoQuizMinutes = minutes;
+            Save();
+            Raise();
+        }
+    }
+
     public string DeepSeekApiKey
     {
         get => _settings.DeepSeekApiKey;

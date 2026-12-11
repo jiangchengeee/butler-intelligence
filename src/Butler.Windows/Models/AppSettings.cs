@@ -78,6 +78,9 @@ public sealed class AppSettings
     /// <summary>本地小模型：缺失时自动安装 Ollama 并下载配置的模型。</summary>
     public bool AutoSetupLocalModel { get; set; } = true;
 
+    /// <summary>学习状态下每隔多少分钟从本地题库自动问一道题；0 = 不自动出题。</summary>
+    public int AutoQuizMinutes { get; set; } = 15;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

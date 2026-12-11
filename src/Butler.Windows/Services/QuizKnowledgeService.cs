@@ -29,7 +29,9 @@ public sealed class QuizKnowledgeService
     private readonly IAppLog _log;
     private readonly object _gate = new();
     private readonly List<KnowledgeSource> _sources = new();
+    private readonly Dictionary<string, QuestionStat> _stats = new();
     private readonly string _path;
+    private readonly string _statsPath;
 
     public QuizKnowledgeService(ILLMProvider llm, IAppLog log, string? path = null)
     {
@@ -38,7 +40,9 @@ public sealed class QuizKnowledgeService
         _path = path ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Butler", "knowledge.json");
+        _statsPath = Path.Combine(Path.GetDirectoryName(_path)!, "quiz-stats.json");
         Load();
+        LoadStats();
     }
 
     public IReadOnlyList<KnowledgeSource> Sources
@@ -73,6 +77,91 @@ public sealed class QuizKnowledgeService
             var all = _sources.SelectMany(s => s.Questions).ToList();
             return all.Count == 0 ? null : all[Random.Shared.Next(all.Count)];
         }
+    }
+
+    private static readonly string[] TopicKeywords =
+    {
+        "C++", "Java", "Golang", "Go语言", "Python", "MySQL", "Redis", "网络", "HTTP", "TCP",
+        "操作系统", "Linux", "Agent", "RAG", "LLM", "大模型", "算法", "数据结构", "测试", "前端"
+    };
+
+    /// <summary>按当前学习内容的主题挑题：优先错过的、再优先没问过的，并避开 10 分钟内刚问过的。</summary>
+    public KnowledgeQuestion? PickForContext(string? contextTitle)
+    {
+        lock (_gate)
+        {
+            var all = _sources.SelectMany(s => s.Questions.Select(q => (Source: s, Question: q))).ToList();
+            if (all.Count == 0)
+                return null;
+
+            var contextTopics = TopicKeywords
+                .Where(t => !string.IsNullOrWhiteSpace(contextTitle)
+                            && contextTitle.Contains(t, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (contextTopics.Count > 0)
+            {
+                var matched = all
+                    .Where(x => contextTopics.Any(t =>
+                        x.Source.Title.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                if (matched.Count > 0)
+                    all = matched;
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var candidates = all
+                .Where(x => !_stats.TryGetValue(Key(x.Question), out var st)
+                            || now - st.LastAsked >= TimeSpan.FromMinutes(10))
+                .ToList();
+            if (candidates.Count == 0)
+                candidates = all;
+
+            var scored = candidates
+                .Select(x => (x.Question, Score: ScoreOf(x.Question)))
+                .OrderByDescending(x => x.Score)
+                .ThenBy(_ => Random.Shared.Next())
+                .ToList();
+
+            return scored.FirstOrDefault().Question;
+        }
+    }
+
+    public void RecordResult(KnowledgeQuestion question, bool correct)
+    {
+        lock (_gate)
+        {
+            var key = Key(question);
+            _stats.TryGetValue(key, out var stat);
+            stat ??= new QuestionStat();
+            stat.Asked++;
+            if (correct)
+                stat.Correct++;
+            else
+                stat.Wrong++;
+            stat.LastAsked = DateTimeOffset.UtcNow;
+            _stats[key] = stat;
+            SaveStats();
+        }
+    }
+
+    private int ScoreOf(KnowledgeQuestion question)
+    {
+        if (!_stats.TryGetValue(Key(question), out var stat))
+            return 60; // 没问过：优先
+        return stat.Wrong > 0 ? 100 : 20; // 错过的最高优先
+    }
+
+    private static string Key(KnowledgeQuestion question) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes(question.Question)))[..16];
+
+    public sealed class QuestionStat
+    {
+        public int Asked { get; set; }
+        public int Correct { get; set; }
+        public int Wrong { get; set; }
+        public DateTimeOffset LastAsked { get; set; }
     }
 
     /// <summary>抓取一个网址、生成题目并入库；同一网址重复导入会覆盖旧题。</summary>
@@ -259,6 +348,42 @@ public sealed class QuizKnowledgeService
         catch (Exception ex)
         {
             _log.Warn($"保存题库失败：{ex.Message}");
+        }
+    }
+
+    private void LoadStats()
+    {
+        try
+        {
+            if (!File.Exists(_statsPath))
+                return;
+
+            var stats = JsonSerializer.Deserialize<Dictionary<string, QuestionStat>>(
+                File.ReadAllText(_statsPath));
+            if (stats is not null)
+            {
+                foreach (var (key, value) in stats)
+                    _stats[key] = value;
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"读取题目统计失败：{ex.Message}");
+        }
+    }
+
+    private void SaveStats()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(_statsPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(_statsPath, JsonSerializer.Serialize(_stats));
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"保存题目统计失败：{ex.Message}");
         }
     }
 }

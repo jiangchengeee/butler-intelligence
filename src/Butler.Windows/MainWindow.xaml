@@ -308,6 +308,8 @@
                                           Click="OnToggleAutoMinimize" />
                                 <CheckBox Content="用 FlClash 时自动装好 Clash Verge"
                                           IsChecked="{Binding ClashVergeAutoSetup, Mode=TwoWay}" />
+                                <CheckBox Content="学习时自动出题（15 分钟）"
+                                          IsChecked="{Binding AutoQuiz, Mode=TwoWay}" />
 
                                 <TextBlock Text="AI 模型" FontSize="12" FontWeight="SemiBold"
                                            Foreground="{StaticResource AccentBrush}" Margin="0,12,0,4" />
