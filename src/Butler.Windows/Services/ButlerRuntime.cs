@@ -367,7 +367,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         if (text.Contains("随机出题", StringComparison.Ordinal) || text.Contains("来道题", StringComparison.Ordinal))
         {
-            var random = _quizKnowledge.PickForContext(_lastTitle) ?? _quizKnowledge.RandomQuestion();
+            var random = await _quizKnowledge.PickForContextAsync(_lastTitle, ct)
+                         ?? _quizKnowledge.RandomQuestion();
             if (random is not null)
             {
                 _pendingQuiz = ToQuiz(random);
@@ -562,7 +563,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
-                var known = _quizKnowledge.PickForContext(_lastTitle);
+                var known = await _quizKnowledge.PickForContextAsync(_lastTitle, CancellationToken.None);
                 var quiz = known is null
                     ? await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle)
                     : ToQuiz(known);
@@ -844,7 +845,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             or ForegroundCategory.CodeEditor
             or ForegroundCategory.AlgorithmPractice)
         {
-            MaybeAutoQuiz(now, info.WindowTitle);
+            await MaybeAutoQuizAsync(now, info.WindowTitle, ct);
         }
 
         await Task.CompletedTask;
@@ -1215,14 +1216,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
     }
 
-    private void MaybeAutoQuiz(DateTimeOffset now, string title)
+    private async Task MaybeAutoQuizAsync(DateTimeOffset now, string title, CancellationToken ct)
     {
         if (Settings.AutoQuizMinutes <= 0 || _pendingQuiz is not null)
             return;
         if (now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
             return;
 
-        var question = _quizKnowledge.PickForContext(title);
+        var question = await _quizKnowledge.PickForContextAsync(title, ct);
         if (question is null)
             return;
 

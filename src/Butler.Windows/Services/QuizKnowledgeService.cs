@@ -70,6 +70,108 @@ public sealed class QuizKnowledgeService
         }
     }
 
+    private readonly Dictionary<string, (DateTimeOffset At, KnowledgeQuestion? Question)> _matchCache = new();
+
+    /// <summary>关键词快速匹配；认不出主题时再让模型判断题库来源是否相关。</summary>
+    public async Task<KnowledgeQuestion?> PickForContextAsync(
+        string? contextTitle, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(contextTitle))
+            return null;
+
+        var fast = PickForContext(contextTitle);
+        if (fast is not null)
+            return fast;
+
+        var key = contextTitle.Trim();
+        lock (_gate)
+        {
+            if (_matchCache.TryGetValue(key, out var cached)
+                && DateTimeOffset.UtcNow - cached.At < TimeSpan.FromMinutes(10))
+                return cached.Question;
+        }
+
+        KnowledgeQuestion? picked = null;
+        var sources = Sources;
+        if (sources.Count > 0)
+        {
+            try
+            {
+                var titles = string.Join(
+                    "\n", sources.Select((s, i) => $"{i}. {s.Title}"));
+                const string system =
+                    "你是学习助手。根据当前学习窗口标题，判断题库里的哪些来源与当前学习内容相关。" +
+                    "只输出 JSON：{\"sourceIndex\": 0}（下标从 0 开始）；如果都不相关，输出 {\"sourceIndex\": null}。" +
+                    "宁可不匹配，也不要猜：不确定时一律输出 null。";
+                var user = $"当前学习窗口：{key}\n题库来源：\n{titles}";
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                var raw = await _llm.CompleteAsync(system, user, timeout.Token);
+                var index = ParseSourceIndex(raw);
+                if (index is >= 0 && index < sources.Count)
+                {
+                    lock (_gate)
+                        picked = PickFrom(sources[index.Value].Questions.ToList());
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warn($"模型匹配题库主题失败：{ex.Message}");
+            }
+        }
+
+        lock (_gate)
+            _matchCache[key] = (DateTimeOffset.UtcNow, picked);
+
+        return picked;
+    }
+
+    private static int? ParseSourceIndex(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        var text = raw.Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+            text = Regex.Replace(text, "^```[a-zA-Z]*\\s*|```$", string.Empty).Trim();
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("sourceIndex", out var value))
+            {
+                if (value.ValueKind == JsonValueKind.Null)
+                    return null;
+                if (value.TryGetInt32(out var index))
+                    return index;
+            }
+        }
+        catch
+        {
+            // 模型没按 JSON 返回就当中立处理。
+        }
+
+        return null;
+    }
+
+    private KnowledgeQuestion? PickFrom(List<KnowledgeQuestion> questions)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var candidates = questions
+            .Where(q => !_stats.TryGetValue(Key(q), out var st)
+                        || now - st.LastAsked >= TimeSpan.FromMinutes(10))
+            .ToList();
+        if (candidates.Count == 0)
+            candidates = questions;
+
+        return candidates
+            .OrderByDescending(ScoreOf)
+            .ThenBy(_ => Random.Shared.Next())
+            .FirstOrDefault();
+    }
+
     public KnowledgeQuestion? RandomQuestion()
     {
         lock (_gate)

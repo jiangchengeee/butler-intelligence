@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Butler.Core.Abstractions;
 using Butler.Core.Infrastructure;
 using Butler.Windows.Infrastructure;
 using Butler.Windows.Services;
@@ -72,5 +73,44 @@ public class QuizKnowledgeServiceTests
             new NullLLMProvider(), NullAppLog.Instance, path);
 
         Assert.Null(service.PickForContext("华为云课程"));
+    }
+
+    [Fact]
+    public async Task UnknownTitle_UsesModelToMatchSource()
+    {
+        var path = CreateBank(
+            ("C++面试题", "关于指针和引用的区别"),
+            ("MySQL 面试题", "InnoDB 的索引结构是什么"));
+
+        var llm = new StubLlm(user => user.Contains("MySQL")
+            ? "{\"sourceIndex\":1}"
+            : "{\"sourceIndex\":null}");
+
+        var service = new QuizKnowledgeService(llm, NullAppLog.Instance, path);
+        var question = await service.PickForContextAsync("华为云 数据库 课程");
+
+        Assert.NotNull(question);
+        Assert.Contains("索引", question!.Question);
+    }
+
+    [Fact]
+    public async Task ModelSaysNoMatch_ReturnsNull()
+    {
+        var path = CreateBank(("C++面试题", "关于指针和引用的区别"));
+
+        var llm = new StubLlm(_ => "{\"sourceIndex\":null}");
+        var service = new QuizKnowledgeService(llm, NullAppLog.Instance, path);
+
+        Assert.Null(await service.PickForContextAsync("华为云 数据库 课程"));
+    }
+
+    private sealed class StubLlm : ILLMProvider
+    {
+        private readonly Func<string, string> _responder;
+
+        public StubLlm(Func<string, string> responder) => _responder = responder;
+
+        public Task<string?> CompleteAsync(string system, string user, CancellationToken ct) =>
+            Task.FromResult<string?>(_responder(user));
     }
 }
