@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Butler.Core.Mining;
 using Butler.Core.Models;
 using Butler.Core.Policy;
@@ -39,6 +40,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private readonly ResourceReclaimer _reclaimer;
     private readonly ProactiveSuggestionService _proactive;
     private readonly LearningAssistant _learning;
+    private readonly QuizKnowledgeService _quizKnowledge;
     private readonly VpnService _vpn;
     private readonly VpnAutoPolicy _vpnPolicy;
     private readonly WebStatusMonitor _webMonitor;
@@ -100,6 +102,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _reclaimer = new ResourceReclaimer(_processes, services.Store, () => Settings, log, _adapter);
         _proactive = new ProactiveSuggestionService(_autostart, _processes);
         _learning = new LearningAssistant(services.Llm);
+        _quizKnowledge = new QuizKnowledgeService(services.Llm, log);
 
         _vpn = new VpnService(
             () => Settings,
@@ -315,6 +318,56 @@ public sealed class ButlerRuntime : IAsyncDisposable
             }
         }
 
+        // 题库：出题 <网址> / 我的题库 / 随机出题
+        var urlMatch = Regex.Match(text, @"https?://[^\s]+");
+        if (urlMatch.Success)
+        {
+            var wantsImport = text.Contains("出题", StringComparison.Ordinal)
+                              || text.Contains("题目", StringComparison.Ordinal)
+                              || text.Contains("题库", StringComparison.Ordinal)
+                              || text.Contains("导入", StringComparison.Ordinal)
+                              || text.Contains("爬", StringComparison.Ordinal)
+                              || text.Contains("面经", StringComparison.Ordinal);
+
+            if (wantsImport)
+            {
+                var url = urlMatch.Value.TrimEnd('。', '，', ',', ')', '）', '"', '\'');
+                using var importTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                var (added, _, message) = await _quizKnowledge.ImportAsync(
+                    url, 5, progress => AddChat("系统", progress), importTimeout.Token);
+
+                if (added == 0)
+                    return new ChatReply(message);
+
+                var first = _quizKnowledge.Sources
+                    .FirstOrDefault(s => string.Equals(s.Url, url, StringComparison.OrdinalIgnoreCase))
+                    ?.Questions.FirstOrDefault();
+
+                if (first is not null)
+                {
+                    _pendingQuiz = ToQuiz(first);
+                    return new ChatReply($"{message}\n\n{FormatQuiz(_pendingQuiz)}");
+                }
+
+                return new ChatReply(message);
+            }
+        }
+
+        if (text.Contains("题库", StringComparison.Ordinal) && !text.Contains("出题", StringComparison.Ordinal))
+            return new ChatReply(_quizKnowledge.Summary());
+
+        if (text.Contains("随机出题", StringComparison.Ordinal) || text.Contains("来道题", StringComparison.Ordinal))
+        {
+            var random = _quizKnowledge.RandomQuestion();
+            if (random is not null)
+            {
+                _pendingQuiz = ToQuiz(random);
+                return new ChatReply($"从题库抽一道：\n\n{FormatQuiz(_pendingQuiz)}");
+            }
+
+            return new ChatReply("题库还是空的。可以对我说「出题 <网址>」，例如「出题 https://xiaolincoding.com/interview/cpp.html」。");
+        }
+
         // 明确提到 Google/YouTube 等外网站点时，先把 VPN 打开。
         await _vpnPolicy.EnsureForTextAsync(text, ct);
 
@@ -495,7 +548,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
-                var quiz = await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle);
+                var known = _quizKnowledge.RandomQuestion();
+                var quiz = known is null
+                    ? await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle)
+                    : ToQuiz(known);
                 _pendingQuiz = quiz;
                 AddChat("Butler", FormatQuiz(quiz));
                 return true;
@@ -1352,6 +1408,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         return null;
     }
 
+    private static Quiz ToQuiz(KnowledgeQuestion question) =>
+        new(question.Question, question.Options, question.AnswerIndex, question.Explanation);
+
     private static string FormatQuiz(Quiz quiz)
     {
         if (!quiz.IsMultipleChoice)
@@ -1361,9 +1420,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         for (var i = 0; i < quiz.Options.Count; i++)
             lines.Add($"{i + 1}. {quiz.Options[i]}");
 
-        if (quiz.Explanation is not null)
-            lines.Add($"(参考：{quiz.Explanation})");
-
+        // 解析留到判分后再说，避免提前剧透答案。
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -1408,7 +1465,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
         new[]
         {
             "换节点", "网络不好", "网络卡", "开vpn", "关vpn", "打开", "关机", "重启", "锁屏",
-            "清理", "缓存", "节点", "vpn", "clash", "你是谁", "你能干", "没听懂", "安装"
+            "清理", "缓存", "节点", "vpn", "clash", "你是谁", "你能干", "没听懂", "安装",
+            "出题", "题库", "随机出题", "来道题", "面经"
         }.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
 
     private static string ActionLabel(string action) => action switch
