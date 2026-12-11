@@ -81,7 +81,8 @@ public sealed class QuizKnowledgeService
 
     private static readonly string[] TopicKeywords =
     {
-        "C++", "Java", "Golang", "Go语言", "Python", "MySQL", "Redis", "网络", "HTTP", "TCP",
+        "C++", "Java", "Golang", "Go语言", "Python", "MySQL", "Redis", "数据库", "SQL",
+        "PostgreSQL", "Oracle", "MongoDB", "网络", "HTTP", "TCP",
         "操作系统", "Linux", "Agent", "RAG", "LLM", "大模型", "算法", "数据结构", "测试", "前端"
     };
 
@@ -99,15 +100,19 @@ public sealed class QuizKnowledgeService
                             && contextTitle.Contains(t, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            if (contextTopics.Count > 0)
-            {
-                var matched = all
-                    .Where(x => contextTopics.Any(t =>
-                        x.Source.Title.Contains(t, StringComparison.OrdinalIgnoreCase)))
-                    .ToList();
-                if (matched.Count > 0)
-                    all = matched;
-            }
+            // 认不出当前学习主题（标题里没有关键词）就不自动出题，
+            // 宁可不出，也不要拿 C++ 的题去问正在看数据库课的人。
+            if (contextTopics.Count == 0)
+                return null;
+
+            var matched = all
+                .Where(x => contextTopics.Any(t =>
+                    x.Source.Title.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (matched.Count == 0)
+                return null;
+
+            all = matched;
 
             var now = DateTimeOffset.UtcNow;
             var candidates = all

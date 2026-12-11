@@ -562,7 +562,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
-                var known = _quizKnowledge.PickForContext(_lastTitle) ?? _quizKnowledge.RandomQuestion();
+                var known = _quizKnowledge.PickForContext(_lastTitle);
                 var quiz = known is null
                     ? await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle)
                     : ToQuiz(known);
