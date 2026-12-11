@@ -188,6 +188,34 @@ public sealed class QuizKnowledgeService
         "操作系统", "Linux", "Agent", "RAG", "LLM", "大模型", "算法", "数据结构", "测试", "前端"
     };
 
+    private static readonly string[] MetaMarkers =
+    {
+        "浏览器", "播放器", "标签页", "刷新页面", "视频画面", "关闭浏览器", "页面中的",
+        "界面操作", "键盘任意键", "凭视频画面"
+    };
+
+    private static readonly Dictionary<string, string[]> TopicFamilies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["数据库"] = new[] { "MySQL", "Redis", "SQL", "PostgreSQL", "Oracle", "MongoDB", "数据库" },
+        ["MySQL"] = new[] { "MySQL", "数据库", "SQL" },
+        ["网络"] = new[] { "网络", "HTTP", "TCP", "UDP", "IP" },
+        ["操作系统"] = new[] { "操作系统", "Linux", "进程", "内存" },
+        ["算法"] = new[] { "算法", "数据结构", "LeetCode" }
+    };
+
+    private static IEnumerable<string> ExpandTopics(IEnumerable<string> topics) =>
+        topics.SelectMany(t => TopicFamilies.TryGetValue(t, out var family) ? family : new[] { t })
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>是不是“关于播放器/浏览器操作”的水题，而不是课程知识点。</summary>
+    public static bool IsMetaQuestion(string text) =>
+        MetaMarkers.Any(m => text.Contains(m, StringComparison.Ordinal));
+
+    /// <summary>标题里有没有可识别的学科关键词。</summary>
+    public static bool HasKnownTopic(string? title) =>
+        !string.IsNullOrWhiteSpace(title)
+        && TopicKeywords.Any(t => title.Contains(t, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>按当前学习内容的主题挑题：优先错过的、再优先没问过的，并避开 10 分钟内刚问过的。</summary>
     public KnowledgeQuestion? PickForContext(string? contextTitle)
     {
@@ -207,8 +235,9 @@ public sealed class QuizKnowledgeService
             if (contextTopics.Count == 0)
                 return null;
 
+            var expandedTopics = ExpandTopics(contextTopics).ToList();
             var matched = all
-                .Where(x => contextTopics.Any(t =>
+                .Where(x => expandedTopics.Any(t =>
                     x.Source.Title.Contains(t, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
             if (matched.Count == 0)
@@ -369,6 +398,9 @@ public sealed class QuizKnowledgeService
             foreach (var item in array.EnumerateArray())
             {
                 if (!item.TryGetProperty("question", out var q) || q.GetString() is not { Length: > 0 } question)
+                    continue;
+
+                if (IsMetaQuestion(question))
                     continue;
 
                 var options = new List<string>();

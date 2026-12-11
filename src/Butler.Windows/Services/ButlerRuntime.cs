@@ -564,9 +564,26 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
             case ButlerSuggestionKind.LearningQuiz:
                 var known = await _quizKnowledge.PickForContextAsync(_lastTitle, CancellationToken.None);
+                if (known is null && !QuizKnowledgeService.HasKnownTopic(_lastTitle))
+                {
+                    AddChat("Butler",
+                        "这门课我还没导入题库内容，没法按课程知识点出题。\n\n" +
+                        "可以先说「出题 <课程网址>」，把课程页或文章导入题库，我再按内容出题。\n\n" +
+                        "（来源：Butler 规则）");
+                    return true;
+                }
+
                 var quiz = known is null
                     ? await _learning.GenerateQuizAsync(suggestion.Payload ?? _lastTitle)
                     : ToQuiz(known);
+                if (quiz is null)
+                {
+                    AddChat("Butler",
+                        "这次没生成出靠谱的题目（模型拒答或内容不足）。\n\n" +
+                        "建议先把课程页导入题库：「出题 <课程网址>」。\n\n" +
+                        "（来源：Butler 规则）");
+                    return true;
+                }
                 _pendingQuiz = quiz;
                 _pendingKnowledgeQuestion = known;
                 var quizSource = known is null

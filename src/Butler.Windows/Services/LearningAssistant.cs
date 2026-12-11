@@ -121,7 +121,7 @@ public sealed class LearningAssistant
         return "先把已知条件列出来，写一个最笨的暴力解跑通，再观察哪些步骤在重复——优化的入口通常就在那里。";
     }
 
-    public async Task<Quiz> GenerateQuizAsync(string windowTitle, CancellationToken ct = default)
+    public async Task<Quiz?> GenerateQuizAsync(string windowTitle, CancellationToken ct = default)
     {
         var user = string.IsNullOrWhiteSpace(windowTitle)
             ? "用户刚看完一段学习视频，出 1 道基础自测题考考他。"
@@ -129,7 +129,9 @@ public sealed class LearningAssistant
 
         var content = await SafeCompleteAsync(
             "你是学习助手。只输出 JSON：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
-            "\"answerIndex\":0,\"explanation\":\"...\"}。题目要基础、能检验是否真的看懂。",
+            "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须考查课程所属学科的知识点，" +
+            "绝对不要出关于浏览器、播放器、标签页、刷新页面、界面操作这类水题。" +
+            "如果从标题判断不出课程内容，输出 {\"question\":null}。",
             user,
             ct);
 
@@ -156,20 +158,20 @@ public sealed class LearningAssistant
                     ? e.GetString()
                     : null;
 
-                if (!string.IsNullOrWhiteSpace(question) && options.Count >= 2)
+                if (!string.IsNullOrWhiteSpace(question)
+                    && options.Count >= 2
+                    && !QuizKnowledgeService.IsMetaQuestion(question + " " + string.Join(" ", options)))
+                {
                     return new Quiz(question.Trim(), options, answer, explanation);
+                }
             }
             catch
             {
-                // 走下面的兜底题。
+                // 解析失败就返回 null，由调用方决定怎么提示。
             }
         }
 
-        return new Quiz(
-            "用一句话概括你刚学到的内容，并说一个你还没完全弄懂的点。",
-            Array.Empty<string>(),
-            null,
-            "没有字幕或模型不可用时，用「概括 + 自测」的方式代替选择题。");
+        return null;
     }
 
     public void Reset()

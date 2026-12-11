@@ -70,13 +70,50 @@ public class LearningAssistantTests
     }
 
     [Fact]
-    public async Task Quiz_FallsBackToOpenQuestion_WhenLlmUnavailable()
+    public async Task Quiz_ReturnsNull_WhenLlmUnavailable()
     {
         var assistant = new LearningAssistant(new NullLLMProvider());
 
         var quiz = await assistant.GenerateQuizAsync("线性代数");
 
-        Assert.False(quiz.IsMultipleChoice);
-        Assert.Contains("概括", quiz.Question);
+        Assert.Null(quiz);
+    }
+
+    [Fact]
+    public async Task Quiz_RejectsMetaQuestionAboutBrowser()
+    {
+        var llm = new StubLlm(
+            "{\"question\":\"观看在线课程视频时，若想确认当前播放的是哪门课程，最可靠的做法是？\"," +
+            "\"options\":[\"查看浏览器标签页\",\"猜\",\"刷新\",\"关闭浏览器\"],\"answerIndex\":0,\"explanation\":\"x\"}");
+        var assistant = new LearningAssistant(llm);
+
+        var quiz = await assistant.GenerateQuizAsync("华为云 观看课程");
+
+        Assert.Null(quiz);
+    }
+
+    [Fact]
+    public async Task Quiz_AcceptsRealKnowledgeQuestion()
+    {
+        var llm = new StubLlm(
+            "{\"question\":\"在 TCP 三次握手中，客户端发送的第二个报文段包含什么标志位？\"," +
+            "\"options\":[\"SYN\",\"SYN+ACK\",\"ACK\",\"FIN\"],\"answerIndex\":1,\"explanation\":\"服务端回 SYN+ACK\"}");
+        var assistant = new LearningAssistant(llm);
+
+        var quiz = await assistant.GenerateQuizAsync("计算机网络 课程");
+
+        Assert.NotNull(quiz);
+        Assert.True(quiz!.IsMultipleChoice);
+        Assert.Contains("TCP", quiz.Question);
+    }
+
+    private sealed class StubLlm : Butler.Core.Abstractions.ILLMProvider
+    {
+        private readonly string _reply;
+
+        public StubLlm(string reply) => _reply = reply;
+
+        public Task<string?> CompleteAsync(string system, string user, CancellationToken ct) =>
+            Task.FromResult<string?>(_reply);
     }
 }

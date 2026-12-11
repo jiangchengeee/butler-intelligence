@@ -76,6 +76,19 @@ public class QuizKnowledgeServiceTests
     }
 
     [Fact]
+    public void DatabaseContext_MatchesMySqlSource()
+    {
+        var path = CreateBank(("MySQL 面试题", "InnoDB 的索引结构是什么"));
+
+        var service = new QuizKnowledgeService(
+            new NullLLMProvider(), NullAppLog.Instance, path);
+
+        var question = service.PickForContext("华为云 数据库 课程");
+        Assert.NotNull(question);
+        Assert.Contains("索引", question!.Question);
+    }
+
+    [Fact]
     public async Task UnknownTitle_UsesModelToMatchSource()
     {
         var path = CreateBank(
