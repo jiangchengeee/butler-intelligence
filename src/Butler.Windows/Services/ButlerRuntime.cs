@@ -245,6 +245,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             return;
 
         _stopping = true;
+        ReleaseMediaAwake();
         try
         {
             if (_cts is not null)
@@ -961,6 +962,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (learningForeground || (inStudyState && category != ForegroundCategory.Game))
             await MaybeAutoQuizAsync(now, info.WindowTitle, ct);
 
+        // 看视频时阻止关屏/睡眠。
+        UpdateMediaAwake();
+
         await Task.CompletedTask;
     }
 
@@ -1432,6 +1436,102 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern uint SetThreadExecutionState(uint flags);
+
+    private const uint EsContinuous = 0x80000000;
+    private const uint EsSystemRequired = 0x00000001;
+    private const uint EsDisplayRequired = 0x00000002;
+    private Thread? _mediaAwakeThread;
+    private volatile bool _mediaWatching;
+
+    /// <summary>看视频时阻止 Windows 关屏/睡眠（否则没有键鼠输入会被系统判定空闲）。</summary>
+    private void UpdateMediaAwake()
+    {
+        try
+        {
+            var watching = IsWatchingMedia();
+            if (!watching)
+            {
+                _mediaWatching = false;
+                return;
+            }
+
+            if (_mediaAwakeThread is { IsAlive: true })
+            {
+                _mediaWatching = true;
+                return;
+            }
+
+            _mediaWatching = true;
+            _mediaAwakeThread = new Thread(MediaAwakeLoop)
+            {
+                IsBackground = true,
+                Name = "ButlerMediaAwake"
+            };
+            _mediaAwakeThread.Start();
+            _log.Info("检测到正在播放视频/媒体，已阻止 Windows 关屏/睡眠。");
+        }
+        catch
+        {
+            // 阻止休眠失败不影响主流程。
+        }
+    }
+
+    private void MediaAwakeLoop()
+    {
+        try
+        {
+            while (_mediaWatching && !_stopping)
+            {
+                SetThreadExecutionState(EsContinuous | EsDisplayRequired | EsSystemRequired);
+                Thread.Sleep(TimeSpan.FromSeconds(20));
+            }
+        }
+        finally
+        {
+            SetThreadExecutionState(EsContinuous);
+            _log.Info("视频/媒体已停止，恢复 Windows 正常空闲策略。");
+        }
+    }
+
+    private void ReleaseMediaAwake()
+    {
+        _mediaWatching = false;
+        _mediaAwakeThread = null;
+    }
+
+    private bool IsWatchingMedia()
+    {
+        try
+        {
+            var foreground = _foregroundSource.GetForeground();
+            var process = ForegroundAppClassifier.Normalize(foreground.ProcessName);
+            var mediaApps = new[]
+            {
+                "vlc", "mpv", "potplayermini64", "bilibili", "cloudmusic", "qqmusic",
+                "spotify", "wmplayer", "mpc-hc64", "mpc-be64"
+            };
+            if (mediaApps.Contains(process))
+                return true;
+
+            if (!VpnAutoPolicy.IsBrowserProcess(foreground.ProcessName))
+                return false;
+
+            var title = foreground.WindowTitle ?? string.Empty;
+            var videoWords = new[]
+            {
+                "bilibili", "哔哩哔哩", "youtube", "视频", "直播", "播放", "电影",
+                "剧集", "番剧", "网课", "课程", "教程", "mv", "短片"
+            };
+            return videoWords.Any(w => title.Contains(w, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void OnIdleEntered(TimeSpan idle)
     {
         _lastIdleDuration = idle;
@@ -1447,23 +1547,32 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _services.Store.Append(new BehaviorEvent(
             now, CurrentState.Id, "idle", string.Empty, null, (long)idle.TotalMilliseconds));
 
+        // 看视频/直播时没有键鼠输入，但人是在的：不要关屏、不要休眠。
+        if (IsWatchingMedia())
+        {
+            _log.Info($"已空闲 {idle.TotalMinutes:F0} 分钟，但检测到正在播放视频，跳过省电/休眠。");
+            return;
+        }
+
         switch (Settings.IdleBehavior)
         {
             case IdleBehavior.PowerSaver:
                 _powerPlans.SetGuid(PowerPlans.PowerSaverGuid);
+                AddChat("系统", $"已空闲 {idle.TotalMinutes:F0} 分钟，切换到省电模式。");
                 break;
 
             case IdleBehavior.PowerSaverAndMonitorOff:
                 _powerPlans.SetGuid(PowerPlans.PowerSaverGuid);
                 WindowsSystemAdapter.TurnOffMonitor();
+                AddChat("系统", $"已空闲 {idle.TotalMinutes:F0} 分钟，切换到省电模式并关闭屏幕。");
                 break;
 
             case IdleBehavior.Sleep:
+                AddChat("系统", $"已空闲 {idle.TotalMinutes:F0} 分钟，准备进入睡眠（如不需要可在设置里改空闲行为）。");
                 _adapter.TryExecute(new ButlerAction("shutdown", "sleep"), out _);
                 break;
         }
 
-        AddChat("系统", $"已空闲 {idle.TotalMinutes:F0} 分钟，切换到省电模式。");
         _log.Info($"用户空闲 {idle.TotalMinutes:F0} 分钟，已降低能耗。");
     }
 
