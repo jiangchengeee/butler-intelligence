@@ -50,7 +50,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private readonly object _settingsGate = new();
     private CancellationTokenSource? _cts;
     private WebApplication? _apiApp;
-    private List<Task> _loops = new();
+    private LoopScheduler? _loops;
     private bool _started;
     private bool _stopping;
 
@@ -178,65 +178,45 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         var ct = _cts.Token;
         _lastSuggestionAt = DateTimeOffset.Now;
-        _loops = new List<Task>
+        _loops = new LoopScheduler(_log);
+        _loops.Add("foreground", token => RunLoopAsync("foreground",
+            TimeSpan.FromSeconds(Math.Max(2, Settings.ForegroundPollSeconds)), ForegroundTickAsync, token));
+        _loops.Add("metrics", token => RunLoopAsync("metrics",
+            TimeSpan.FromSeconds(Math.Max(2, Settings.MetricsPollSeconds)), MetricsTickAsync, token));
+        _loops.Add("idle", token => RunLoopAsync("idle", TimeSpan.FromSeconds(15), IdleTickAsync, token));
+        _loops.Add("suggestions", token => RunLoopAsync("suggestions",
+            TimeSpan.FromMinutes(Math.Max(1, Settings.SuggestionIntervalMinutes)), SuggestionTickAsync, token));
+        _loops.Add("vpn", token => RunLoopAsync("vpn", TimeSpan.FromSeconds(20), VpnTickAsync, token));
+        _loops.Add("local-model", async token =>
         {
-            Task.Run(() => RunLoopAsync("foreground",
-                TimeSpan.FromSeconds(Math.Max(2, Settings.ForegroundPollSeconds)), ForegroundTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("metrics",
-                TimeSpan.FromSeconds(Math.Max(2, Settings.MetricsPollSeconds)), MetricsTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("idle", TimeSpan.FromSeconds(15), IdleTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("suggestions",
-                TimeSpan.FromMinutes(Math.Max(1, Settings.SuggestionIntervalMinutes)), SuggestionTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("vpn", TimeSpan.FromSeconds(20), VpnTickAsync, ct), ct),
-            Task.Run(() => RunLoopAsync("local-model", TimeSpan.FromSeconds(60),
-                async token =>
-                {
-                    await _localModel.RefreshStatusAsync(token);
-                    LocalModelStatusChanged?.Invoke();
-                }, ct), ct)
-        };
+            await _localModel.RefreshStatusAsync(token);
+            LocalModelStatusChanged?.Invoke();
+        });
 
         AddChat("系统", "Butler 已启动，正在后台学习你的使用习惯。默认只读模式，不会擅自执行动作。");
         StateChanged?.Invoke(CurrentState);
 
         // 本地小模型：刷新状态；启用自动部署时，缺失就装 Ollama + 拉模型。
-        _ = Task.Run(async () =>
+        _loops.Add("local-model-setup", async token =>
         {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(10), ct);
-                await _localModel.RefreshStatusAsync(ct);
-                LocalModelStatusChanged?.Invoke();
+            await Task.Delay(TimeSpan.FromSeconds(10), token);
+            await _localModel.RefreshStatusAsync(token);
+            LocalModelStatusChanged?.Invoke();
 
-                if (Settings.AutoSetupLocalModel
-                    && DateTimeOffset.Now - _lastLocalModelSetupAttempt > TimeSpan.FromHours(6))
-                {
-                    _lastLocalModelSetupAttempt = DateTimeOffset.Now;
-                    await SetupLocalModelAsync();
-                }
-            }
-            catch
+            if (Settings.AutoSetupLocalModel
+                && DateTimeOffset.Now - _lastLocalModelSetupAttempt > TimeSpan.FromHours(6))
             {
-                // 状态检查失败不影响主流程。
+                _lastLocalModelSetupAttempt = DateTimeOffset.Now;
+                await SetupLocalModelAsync();
             }
-        }, ct);
+        });
 
         // 首次建议不必等满一个轮询周期。
-        _ = Task.Run(async () =>
+        _loops.Add("first-suggestion", async token =>
         {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(50), ct);
-                await SuggestionTickAsync(ct);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                _log.Warn($"首次建议生成失败：{ex.Message}");
-            }
-        }, ct);
+            await Task.Delay(TimeSpan.FromSeconds(50), token);
+            await SuggestionTickAsync(token);
+        });
     }
 
     public async Task StopAsync()
@@ -251,15 +231,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
             if (_cts is not null)
                 _cts.Cancel();
 
-            try
-            {
-                var all = Task.WhenAll(_loops);
-                await all.WaitAsync(TimeSpan.FromSeconds(3));
-            }
-            catch
-            {
-                // 停止时循环被取消是正常的。
-            }
+            if (_loops is not null)
+                await _loops.StopAsync(TimeSpan.FromSeconds(3));
 
             try
             {
@@ -296,6 +269,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _started = false;
             _cts?.Dispose();
             _cts = null;
+            if (_loops is not null)
+            {
+                await _loops.DisposeAsync();
+                _loops = null;
+            }
         }
     }
 
