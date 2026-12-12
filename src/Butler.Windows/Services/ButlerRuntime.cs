@@ -403,7 +403,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             || text.Contains("模型出题", StringComparison.Ordinal))
         {
             AddChat("Butler", "正在让模型出一道题（可能要几十秒）…");
-            var aiQuiz = await _learning.GenerateQuizAsync(QuizContext(_lastLearningTitle), ct);
+            var aiQuiz = await _learning.GenerateQuizAsync(QuizPromptContext(_lastLearningTitle), ct);
             if (aiQuiz is null)
             {
                 return RuleReply("本地模型和 DeepSeek 都没生成出有效题目，稍后再试，或先导入课程资料：「出题 <网址>」。");
@@ -660,7 +660,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 if (known is null)
                 {
                     AddChat("Butler", $"题库没有匹配的题，正在让本地模型出一道（无效会自动改用 DeepSeek，可能要几十秒）…");
-                    var generated = await _learning.GenerateQuizAsync(_lastTitle, CancellationToken.None);
+                    var generated = await _learning.GenerateQuizAsync(QuizPromptContext(quizContext), CancellationToken.None);
                     if (generated is null)
                     {
                         AddChat("Butler",
@@ -1377,7 +1377,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 if (!QuizKnowledgeService.HasKnownTopic(context))
                     return;
 
-                quiz = await _learning.GenerateQuizAsync(context, CancellationToken.None);
+                quiz = await _learning.GenerateQuizAsync(QuizPromptContext(title), CancellationToken.None);
                 if (quiz is null)
                     return;
 
@@ -1780,6 +1780,25 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
 
         return null;
+    }
+
+    private string QuizPromptContext(string? title)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            var clean = Regex.Replace(
+                title,
+                @"\s*[-–—_]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$",
+                string.Empty,
+                RegexOptions.IgnoreCase).Trim();
+            if (clean.Length > 0)
+                parts.Add(clean);
+        }
+
+        if (!string.IsNullOrWhiteSpace(Settings.StudyTopic))
+            parts.Add($"学习主题：{Settings.StudyTopic}");
+        return string.Join("；", parts);
     }
 
     private string QuizContext(string? title)

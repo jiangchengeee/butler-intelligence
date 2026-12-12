@@ -137,15 +137,18 @@ public sealed class LearningAssistant
     public async Task<Quiz?> GenerateQuizAsync(string windowTitle, CancellationToken ct = default)
     {
         LastQuizSource = null;
-        var user = string.IsNullOrWhiteSpace(windowTitle)
-            ? "用户刚看完一段学习视频，出 1 道基础自测题考考他。"
-            : $"用户刚看完视频：{windowTitle}。出 1 道基础自测题（4 个选项，答案唯一）。";
+        var topic = string.IsNullOrWhiteSpace(windowTitle) ? "（未提供标题）" : windowTitle.Trim();
+        var user =
+            $"用户正在学习的内容：{topic}。\n" +
+            "请围绕这个内容出 1 道基础选择题（4 个选项，答案唯一），考查其中的知识点；" +
+            "标题里若只有课程名/章节名，就根据其中的学科关键词（如 C++、MySQL、网络、操作系统）出题。" +
+            "如果完全判断不出学科内容，输出 {\"question\":null}。";
 
         const string system =
             "你是学习助手。只输出 JSON：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
-            "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须考查视频所属学科的知识点（如编程、数据库、网络、操作系统），" +
+            "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须与给定学习内容直接相关，" +
             "绝对不要出关于浏览器、播放器、标签页、刷新页面、界面操作这类水题。" +
-            "如果从标题判断不出学科内容，输出 {\"question\":null}。";
+            "如果判断不出学科内容，输出 {\"question\":null}。";
 
         var quiz = ParseQuiz(await SafeCompleteAsync(system, user, ct));
         if (quiz is not null)
@@ -154,7 +157,7 @@ public sealed class LearningAssistant
             return quiz;
         }
 
-        // 本地模型生成了无效/水题时，用 DeepSeek 再试一次。
+        // 本地模型生成了无效/水题时，用 DeepSeek 再试一次（仍要求与学习内容相关）。
         if (_strongLlm is not null)
         {
             _log?.Info($"本地模型出题无效，改用 DeepSeek 重试（标题：{windowTitle}）");
@@ -167,21 +170,7 @@ public sealed class LearningAssistant
                     return quiz;
                 }
 
-                // 标题里没有学科关键词时 DeepSeek 会按约定返回 question:null；
-                // 这里再要一道通用计算机基础题兜底，避免完全失败。
-                const string genericSystem =
-                    "你是学习助手。只输出 json：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
-                    "\"answerIndex\":0,\"explanation\":\"...\"}。出 1 道计算机基础选择题" +
-                    "（数据结构、操作系统、网络、数据库任选），不要出播放器/浏览器/界面操作类题目。";
-                const string genericUser = "现在出一道计算机基础选择题，4 个选项，答案唯一。";
-                quiz = ParseQuiz(await _strongLlm.CompleteAsync(genericSystem, genericUser, ct));
-                if (quiz is not null)
-                {
-                    LastQuizSource = "strong";
-                    return quiz;
-                }
-
-                _log?.Warn("DeepSeek 两次出题都没有返回有效 JSON");
+                _log?.Warn("DeepSeek 也没能围绕当前学习内容出题，放弃本次出题");
             }
             catch (Exception ex)
             {
