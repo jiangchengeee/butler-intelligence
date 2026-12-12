@@ -154,3 +154,5 @@ Windows 侧实现细节和验收清单见 [docs/WINDOWS_HANDOFF.md](docs/WINDOWS
 ## 为什么做
 
 给自己做个用得爽的工具，顺便把「记录 → 学习 → 建议 → 执行」这条链路完整做一遍。
+
+- 题库脚本：`scripts/build-quiz-bank.ps1` 批量抓站生成题目（默认 `https://xiaolincoding.com/`，40 页 × 4 题），写入 `%APPDATA%\Butler\knowledge.json`；参数 `-Url -MaxPages -PerPage -Force`
