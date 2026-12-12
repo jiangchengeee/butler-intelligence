@@ -957,12 +957,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var category = ForegroundAppClassifier.Classify(info.ProcessName, info.WindowTitle).Category;
         var inStudyState = string.Equals(CurrentState.Id, "study", StringComparison.OrdinalIgnoreCase);
 
-        // 只有「学习」状态、确实在学习内容上、且没走神时才准备出题。
-        // 窗口标题太泛（如只有站点名）或明显不相关（游戏、娱乐视频）就不出题。
-        if (inStudyState
-            && category != ForegroundCategory.Game
-            && idle < TimeSpan.FromMinutes(2)
-            && IsStudyRelevant(category, info.WindowTitle))
+        // 学习状态下，只要当前内容确实与学习相关就准备出题。
+        // 不再要求“最近有键鼠输入”，也不再单独判断游戏（标题无关自然会被过滤）。
+        if (inStudyState && IsStudyRelevant(category, info.WindowTitle))
         {
             _ = PrepareAutoQuizAsync(now, info.WindowTitle, force: false);
         }
@@ -1447,8 +1444,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 break;
 
             case LearningEventKind.VideoFinished:
-                // 看完视频先把题准备好，准备好才弹卡片。
-                _ = PrepareAutoQuizAsync(DateTimeOffset.Now, learningEvent.WindowTitle, force: true);
+                // 看完视频先把题准备好，但只有内容与学习相关才出题。
+                if (IsStudyRelevant(ForegroundCategory.VideoLearning, learningEvent.WindowTitle))
+                    _ = PrepareAutoQuizAsync(DateTimeOffset.Now, learningEvent.WindowTitle, force: true);
                 break;
         }
     }
