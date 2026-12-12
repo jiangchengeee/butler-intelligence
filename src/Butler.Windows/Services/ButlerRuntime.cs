@@ -56,6 +56,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private string _lastForeground = string.Empty;
     private string _lastTitle = string.Empty;
+    private string _lastLearningTitle = string.Empty;
     private bool _selfForeground;
     private DateTimeOffset _lastPredictionAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastMineAt = DateTimeOffset.MinValue;
@@ -365,13 +366,37 @@ public sealed class ButlerRuntime : IAsyncDisposable
             }
         }
 
+        // 用户声明学习主题：「我在学 C++ 继承」/「学习主题是数据库」
+        if (text.StartsWith("我正在学", StringComparison.Ordinal)
+            || text.StartsWith("我在学", StringComparison.Ordinal)
+            || text.StartsWith("学习主题", StringComparison.Ordinal))
+        {
+            var topic = text
+                .Replace("我正在学", string.Empty)
+                .Replace("我在学", string.Empty)
+                .Replace("学习主题是", string.Empty)
+                .Replace("学习主题", string.Empty)
+                .Trim(' ', '。', ':', '：', '，');
+
+            if (topic.Length > 0)
+            {
+                Settings.StudyTopic = topic;
+                SaveSettings();
+                return RuleReply($"好的，学习主题记为「{topic}」。之后看课或点出题时我会优先按这个主题找题。");
+            }
+
+            return RuleReply(string.IsNullOrWhiteSpace(Settings.StudyTopic)
+                ? "还没设置学习主题。可以说「我在学 C++ 继承」或「我在学数据库」。"
+                : $"当前学习主题：{Settings.StudyTopic}");
+        }
+
         // 手动让 AI 出题（不依赖题库，用于测试/兜底）。
         if (text.Contains("ai出题", StringComparison.OrdinalIgnoreCase)
             || text.Contains("AI出题", StringComparison.Ordinal)
             || text.Contains("模型出题", StringComparison.Ordinal))
         {
             AddChat("Butler", "正在让模型出一道题（可能要几十秒）…");
-            var aiQuiz = await _learning.GenerateQuizAsync(_lastTitle, ct);
+            var aiQuiz = await _learning.GenerateQuizAsync(QuizContext(_lastLearningTitle), ct);
             if (aiQuiz is null)
             {
                 return RuleReply("本地模型和 DeepSeek 都没生成出有效题目，稍后再试，或先导入课程资料：「出题 <网址>」。");
@@ -599,7 +624,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
             case ButlerSuggestionKind.LearningQuiz:
                 // 先查本地题库；题库没有匹配时，按当前学科主题让模型现场出题（不再凭空编无关题）。
-                var known = await _quizKnowledge.PickForContextAsync(_lastTitle, CancellationToken.None);
+                // 用建议里带的课程标题：点卡片时前台已经变成 Butler 自己，_lastTitle 不可靠。
+                var quizContext = !string.IsNullOrWhiteSpace(suggestion.Payload)
+                    ? suggestion.Payload
+                    : (_lastLearningTitle.Length > 0 ? _lastLearningTitle : _lastTitle);
+                var known = await _quizKnowledge.PickForContextAsync(QuizContext(quizContext), CancellationToken.None);
                 if (known is null)
                 {
                     AddChat("Butler", $"题库没有匹配的题，正在让本地模型出一道（无效会自动改用 DeepSeek，可能要几十秒）…");
@@ -1123,11 +1152,13 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             _lastForeground = name;
             _lastTitle = info.WindowTitle;
+            _lastLearningTitle = info.WindowTitle;
             _ = Task.Run(() => RaisePredictionIfPossible(now));
         }
         else if (!string.IsNullOrWhiteSpace(info.WindowTitle))
         {
             _lastTitle = info.WindowTitle;
+            _lastLearningTitle = info.WindowTitle;
         }
 
         var gaming = _gamingDetector.IsGaming(info.ProcessName, info.WindowTitle);
@@ -1287,7 +1318,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
             return;
 
-        var question = await _quizKnowledge.PickForContextAsync(title, ct);
+        var question = await _quizKnowledge.PickForContextAsync(QuizContext(title), ct);
         if (question is null)
             return;
 
@@ -1562,6 +1593,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
 
         return null;
+    }
+
+    private string QuizContext(string? title)
+    {
+        var baseTitle = title ?? string.Empty;
+        return string.IsNullOrWhiteSpace(Settings.StudyTopic)
+            ? baseTitle
+            : $"{baseTitle} {Settings.StudyTopic}";
     }
 
     private static Quiz ToQuiz(KnowledgeQuestion question) =>

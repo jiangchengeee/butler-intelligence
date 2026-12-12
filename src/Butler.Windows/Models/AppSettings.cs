@@ -81,6 +81,9 @@ public sealed class AppSettings
     /// <summary>学习状态下每隔多少分钟从本地题库自动问一道题；0 = 不自动出题。</summary>
     public int AutoQuizMinutes { get; set; } = 15;
 
+    /// <summary>用户声明的当前学习主题（如「C++ 继承」），用于题库匹配兜底。</summary>
+    public string StudyTopic { get; set; } = string.Empty;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 
