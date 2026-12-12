@@ -932,13 +932,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         var category = ForegroundAppClassifier.Classify(info.ProcessName, info.WindowTitle).Category;
         var inStudyState = string.Equals(CurrentState.Id, "study", StringComparison.OrdinalIgnoreCase);
-        var learningForeground = category is ForegroundCategory.VideoLearning
-            or ForegroundCategory.CodeEditor
-            or ForegroundCategory.AlgorithmPractice;
 
-        // 学习状态或学习类前台都自动出题（学习状态里刷网页/看课都算）。
-        if (learningForeground || (inStudyState && category != ForegroundCategory.Game))
-            await MaybeAutoQuizAsync(now, info.WindowTitle, ct);
+        // 只有「学习」状态才自动出题；日常状态刷视频不打扰。
+        if (inStudyState && category != ForegroundCategory.Game)
+            MaybeAutoQuiz(now, info.WindowTitle);
 
         // 看视频时阻止关屏/睡眠。
         UpdateMediaAwake();
@@ -1322,7 +1319,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
     }
 
-    private async Task MaybeAutoQuizAsync(DateTimeOffset now, string title, CancellationToken ct)
+    private void MaybeAutoQuiz(DateTimeOffset now, string title)
     {
         if (Settings.AutoQuizMinutes <= 0)
             return;
@@ -1340,56 +1337,17 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
             return;
 
-        var question = await _quizKnowledge.PickForContextAsync(QuizContext(title), ct);
-        if (question is null)
-            return;
-
         _lastAutoQuizAt = now;
-        _pendingQuiz = ToQuiz(question);
-        _pendingQuizAt = now;
-        _pendingKnowledgeQuestion = question;
-        AddChat("Butler",
-            $"学习一会儿了，来道题巩固一下（来自本地题库）：\n\n{FormatQuiz(_pendingQuiz)}" +
-            "\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
-    }
 
-    private async Task TryAskLearningQuizAsync(string title)
-    {
-        if (_pendingQuiz is not null)
-            return;
-
-        try
-        {
-            var context = QuizContext(title);
-            var known = await _quizKnowledge.PickForContextAsync(context, CancellationToken.None);
-            Quiz? quiz = known is null ? null : ToQuiz(known);
-            var source = "本地题库";
-
-            if (quiz is null)
-            {
-                // 没识别出学习主题就不问；识别出来了才让模型生成，生成失败也不问。
-                if (!QuizKnowledgeService.HasKnownTopic(context))
-                    return;
-
-                quiz = await _learning.GenerateQuizAsync(context, CancellationToken.None);
-                if (quiz is null)
-                    return;
-
-                source = _learning.LastQuizSource == "strong" ? "DeepSeek 生成" : $"{ModelLabel()} 生成";
-            }
-
-            if (_pendingQuiz is not null)
-                return;
-
-            _pendingQuiz = quiz;
-            _pendingQuizAt = DateTimeOffset.Now;
-            _pendingKnowledgeQuestion = known;
-            AddChat("Butler", $"{FormatQuiz(quiz)}\n\n（题目来源：{source}；判分由 Butler 规则完成）");
-        }
-        catch (Exception ex)
-        {
-            _log.Warn($"学习出题失败：{ex.Message}");
-        }
+        // 先弹卡片问一下，用户点了才真正出题（不在刷视频时直接塞题）。
+        RaiseSuggestion(new ButlerSuggestion(
+            ButlerSuggestionKind.LearningQuiz,
+            "学习一会儿了，来道题巩固一下？",
+            $"点一下就从本地题库（或模型）出一道题，主题：{Trim(QuizContext(title))}。",
+            null,
+            0.7,
+            RiskLevel.Low,
+            title));
     }
 
     private void HandleLearningEvent(LearningEvent learningEvent)
@@ -1408,8 +1366,15 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 break;
 
             case LearningEventKind.VideoFinished:
-                // 先自测：能选到/生成出合格题目才直接发到聊天框，避免瞎问。
-                _ = TryAskLearningQuizAsync(learningEvent.WindowTitle);
+                // 看完视频先弹卡片问一下，用户点了才出题。
+                RaiseSuggestion(new ButlerSuggestion(
+                    ButlerSuggestionKind.LearningQuiz,
+                    "看完视频，来道自测题？",
+                    $"检验一下刚才「{Trim(learningEvent.WindowTitle)}」学到的内容。",
+                    null,
+                    0.65,
+                    RiskLevel.Low,
+                    learningEvent.WindowTitle));
                 break;
         }
     }
