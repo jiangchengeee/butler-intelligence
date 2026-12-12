@@ -136,7 +136,7 @@ public partial class MainWindow : Window
 
     private void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
-    private void OnCloseClick(object sender, RoutedEventArgs e) => Hide();
+    private void OnCloseClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
 
     private async void OnSend(object sender, RoutedEventArgs e) => await SendAsync();
 

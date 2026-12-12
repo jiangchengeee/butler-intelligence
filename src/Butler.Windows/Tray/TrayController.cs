@@ -46,6 +46,9 @@ public sealed class TrayController : IDisposable
         vpnMenu.DropDownItems.Add(new ToolStripMenuItem("关闭 VPN", null, async (_, _) => await SetVpnAsync(false)));
         _menu.Items.Add(vpnMenu);
 
+        _menu.Items.Add(new ToolStripMenuItem("显示 Butler", null, (_, _) => _show()));
+        _menu.Items.Add(new ToolStripSeparator());
+
         _autoStartItem = new ToolStripMenuItem("开机自启")
         {
             CheckOnClick = true,

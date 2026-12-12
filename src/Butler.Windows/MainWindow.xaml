@@ -177,7 +177,7 @@
                         <Button Content="—" Style="{StaticResource HeaderButton}"
                                 ToolTip="收起到托盘" Click="OnMinimize" />
                         <Button Content="✕" Style="{StaticResource HeaderButton}"
-                                ToolTip="收起到托盘（退出请用托盘菜单）" Click="OnCloseClick" />
+                                ToolTip="最小化到任务栏（退出请用托盘菜单）" Click="OnCloseClick" />
                     </StackPanel>
                 </Grid>
 
