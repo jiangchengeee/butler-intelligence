@@ -11,20 +11,26 @@ public sealed class ButlerServices : IDisposable
 {
     private readonly SqliteEventStore _store;
     private readonly OllamaLLMProvider? _ollama;
+    private readonly DeepSeekLLMProvider? _deepseek;
 
     public ButlerServices(
         SqliteEventStore store,
         OllamaLLMProvider? ollama,
+        DeepSeekLLMProvider? deepseek,
         GamingAwareLLMProvider llm)
     {
         _store = store;
         _ollama = ollama;
+        _deepseek = deepseek;
         Llm = llm;
     }
 
     public SqliteEventStore Store => _store;
 
     public OllamaLLMProvider? Ollama => _ollama;
+
+    /// <summary>强模型（DeepSeek），本地模型结果不可用时用于兜底重试。</summary>
+    public DeepSeekLLMProvider? DeepSeek => _deepseek;
 
     public GamingAwareLLMProvider Llm { get; }
 
@@ -62,7 +68,7 @@ public sealed class ButlerServices : IDisposable
                 .ToArray());
 
         var gamingAware = new GamingAwareLLMProvider(localChain, apiChain, ollama);
-        return new ButlerServices(store, ollama, gamingAware);
+        return new ButlerServices(store, ollama, deepseek, gamingAware);
     }
 
     public void Dispose()

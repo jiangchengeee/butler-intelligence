@@ -107,6 +107,23 @@ public class LearningAssistantTests
         Assert.Contains("TCP", quiz.Question);
     }
 
+    [Fact]
+    public async Task Quiz_FallsBackToStrongModel_WhenLocalReturnsGarbage()
+    {
+        var local = new StubLlm(
+            "{\"question\":\"观看在线课程视频时，如何确认当前播放的是哪门课程？\"," +
+            "\"options\":[\"看浏览器标签页\",\"猜\",\"刷新\",\"关闭浏览器\"],\"answerIndex\":0,\"explanation\":\"x\"}");
+        var strong = new StubLlm(
+            "{\"question\":\"B+ 树索引相比 B 树的主要优势是什么？\"," +
+            "\"options\":[\"范围查询更高效\",\"更省磁盘\",\"不需要分裂\",\"不支持聚簇\"],\"answerIndex\":0,\"explanation\":\"叶子节点链表\"}");
+
+        var assistant = new LearningAssistant(local, strong);
+        var quiz = await assistant.GenerateQuizAsync("华为云 数据库 课程");
+
+        Assert.NotNull(quiz);
+        Assert.Contains("B+ 树", quiz!.Question);
+    }
+
     private sealed class StubLlm : Butler.Core.Abstractions.ILLMProvider
     {
         private readonly string _reply;

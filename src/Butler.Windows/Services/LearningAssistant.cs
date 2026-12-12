@@ -32,13 +32,18 @@ public sealed class LearningAssistant
     private static readonly TimeSpan VideoDwell = TimeSpan.FromMinutes(10);
 
     private readonly ILLMProvider _llm;
+    private readonly ILLMProvider? _strongLlm;
     private ForegroundCategory _category = ForegroundCategory.Unknown;
     private DateTimeOffset _categorySince;
     private DateTimeOffset _lastStuckAt = DateTimeOffset.MinValue;
     private bool _stuckRaised;
     private string _title = string.Empty;
 
-    public LearningAssistant(ILLMProvider llm) => _llm = llm;
+    public LearningAssistant(ILLMProvider llm, ILLMProvider? strongLlm = null)
+    {
+        _llm = llm;
+        _strongLlm = strongLlm;
+    }
 
     public IReadOnlyList<LearningEvent> Observe(
         DateTimeOffset now,
@@ -127,48 +132,68 @@ public sealed class LearningAssistant
             ? "用户刚看完一段学习视频，出 1 道基础自测题考考他。"
             : $"用户刚看完视频：{windowTitle}。出 1 道基础自测题（4 个选项，答案唯一）。";
 
-        var content = await SafeCompleteAsync(
+        const string system =
             "你是学习助手。只输出 JSON：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
             "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须考查视频所属学科的知识点（如编程、数据库、网络、操作系统），" +
             "绝对不要出关于浏览器、播放器、标签页、刷新页面、界面操作这类水题。" +
-            "如果从标题判断不出学科内容，输出 {\"question\":null}。",
-            user,
-            ct);
+            "如果从标题判断不出学科内容，输出 {\"question\":null}。";
 
-        if (!string.IsNullOrWhiteSpace(content))
+        var quiz = ParseQuiz(await SafeCompleteAsync(system, user, ct));
+        if (quiz is not null)
+            return quiz;
+
+        // 本地模型生成了无效/水题时，用 DeepSeek 再试一次。
+        if (_strongLlm is not null)
         {
             try
             {
-                using var doc = JsonDocument.Parse(content);
-                var root = doc.RootElement;
-                var question = root.TryGetProperty("question", out var q) ? q.GetString() : null;
-                var options = new List<string>();
-                if (root.TryGetProperty("options", out var array) && array.ValueKind == JsonValueKind.Array)
-                    options.AddRange(array.EnumerateArray()
-                        .Select(x => x.GetString())
-                        .Where(x => !string.IsNullOrWhiteSpace(x))
-                        .Cast<string>());
-
-                int? answer = null;
-                if (root.TryGetProperty("answerIndex", out var a) && a.TryGetInt32(out var index)
-                    && index >= 0 && index < options.Count)
-                    answer = index;
-
-                var explanation = root.TryGetProperty("explanation", out var e)
-                    ? e.GetString()
-                    : null;
-
-                if (!string.IsNullOrWhiteSpace(question)
-                    && options.Count >= 2
-                    && !QuizKnowledgeService.IsMetaQuestion(question + " " + string.Join(" ", options)))
-                {
-                    return new Quiz(question.Trim(), options, answer, explanation);
-                }
+                return ParseQuiz(await _strongLlm.CompleteAsync(system, user, ct));
             }
             catch
             {
-                // 解析失败就返回 null，由调用方决定怎么提示。
+                return null;
             }
+        }
+
+        return null;
+    }
+
+    private static Quiz? ParseQuiz(string? content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(content);
+            var root = doc.RootElement;
+            var question = root.TryGetProperty("question", out var q) ? q.GetString() : null;
+            var options = new List<string>();
+            if (root.TryGetProperty("options", out var array) && array.ValueKind == JsonValueKind.Array)
+                options.AddRange(array.EnumerateArray()
+                    .Select(x => x.GetString())
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Cast<string>());
+
+            int? answer = null;
+            if (root.TryGetProperty("answerIndex", out var a) && a.TryGetInt32(out var index)
+                && index >= 0 && index < options.Count)
+                answer = index;
+
+            var explanation = root.TryGetProperty("explanation", out var e)
+                ? e.GetString()
+                : null;
+
+            if (!string.IsNullOrWhiteSpace(question)
+                && options.Count >= 2
+                && !QuizKnowledgeService.IsMetaQuestion(question + " " + string.Join(" ", options)))
+            {
+                return new Quiz(question.Trim(), options, answer, explanation);
+            }
+        }
+        catch
+        {
+            // 解析失败按无效处理。
         }
 
         return null;

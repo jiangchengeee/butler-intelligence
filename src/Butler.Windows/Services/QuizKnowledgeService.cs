@@ -26,6 +26,7 @@ public sealed class QuizKnowledgeService
     private const int MaxHtmlBytes = 4 * 1024 * 1024;
 
     private readonly ILLMProvider _llm;
+    private readonly ILLMProvider? _fallbackLlm;
     private readonly IAppLog _log;
     private readonly object _gate = new();
     private readonly List<KnowledgeSource> _sources = new();
@@ -33,9 +34,10 @@ public sealed class QuizKnowledgeService
     private readonly string _path;
     private readonly string _statsPath;
 
-    public QuizKnowledgeService(ILLMProvider llm, IAppLog log, string? path = null)
+    public QuizKnowledgeService(ILLMProvider llm, IAppLog log, string? path = null, ILLMProvider? fallback = null)
     {
         _llm = llm;
+        _fallbackLlm = fallback;
         _log = log;
         _path = path ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -365,10 +367,23 @@ public sealed class QuizKnowledgeService
         var user = $"资料标题：{title}\n请出 {count} 道题，覆盖资料里的核心知识点。\n\n资料正文：\n"
                    + content[..Math.Min(content.Length, MaxContentChars)];
 
+        var questions = await TryGenerateAsync(_llm, system, user, count, ct);
+        if (questions.Count == 0 && _fallbackLlm is not null)
+        {
+            _log.Info("本地模型没生成有效题目，改用 DeepSeek 重试");
+            questions = await TryGenerateAsync(_fallbackLlm, system, user, count, ct);
+        }
+
+        return questions;
+    }
+
+    private async Task<List<KnowledgeQuestion>> TryGenerateAsync(
+        ILLMProvider provider, string system, string user, int count, CancellationToken ct)
+    {
         string? raw;
         try
         {
-            raw = await _llm.CompleteAsync(system, user, ct);
+            raw = await provider.CompleteAsync(system, user, ct);
         }
         catch (Exception ex)
         {

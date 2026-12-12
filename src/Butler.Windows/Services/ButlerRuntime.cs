@@ -103,8 +103,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _resourceMonitor = new WindowsResourceMonitor(log);
         _reclaimer = new ResourceReclaimer(_processes, services.Store, () => Settings, log, _adapter);
         _proactive = new ProactiveSuggestionService(_autostart, _processes);
-        _learning = new LearningAssistant(services.Llm);
-        _quizKnowledge = new QuizKnowledgeService(services.Llm, log);
+        _learning = new LearningAssistant(services.Llm, services.DeepSeek);
+        _quizKnowledge = new QuizKnowledgeService(services.Llm, log, fallback: services.DeepSeek);
 
         _vpn = new VpnService(
             () => Settings,
