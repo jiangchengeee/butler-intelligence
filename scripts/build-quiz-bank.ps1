@@ -108,10 +108,13 @@ function Ask-DeepSeek([string]$title, [string]$text, [int]$count) {
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         try {
             $bytes = [Text.Encoding]::UTF8.GetBytes($body)
-            $resp = Invoke-RestMethod -Uri "https://api.deepseek.com/chat/completions" `
+            $resp = Invoke-WebRequest -Uri "https://api.deepseek.com/chat/completions" `
                 -Method Post -Headers @{ Authorization = "Bearer $key" } `
-                -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 90
-            $content = $resp.choices[0].message.content
+                -ContentType "application/json; charset=utf-8" -Body $bytes -TimeoutSec 90 `
+                -UseBasicParsing
+            $rawBytes = $resp.RawContentStream.ToArray()
+            $payload = [Text.Encoding]::UTF8.GetString($rawBytes) | ConvertFrom-Json
+            $content = $payload.choices[0].message.content
             if (-not $content) { return @() }
             $content = $content.Trim()
             if ($content.StartsWith('```')) {

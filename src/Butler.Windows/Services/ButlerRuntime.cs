@@ -66,6 +66,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastClashVergeEnsure = DateTimeOffset.MinValue;
     private bool _clashVergeSetupRunning;
     private Quiz? _pendingQuiz;
+    private DateTimeOffset _pendingQuizAt = DateTimeOffset.MinValue;
     private KnowledgeQuestion? _pendingKnowledgeQuestion;
     private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
@@ -377,6 +378,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 if (first is not null)
                 {
                     _pendingQuiz = ToQuiz(first);
+                    _pendingQuizAt = DateTimeOffset.Now;
                     _pendingKnowledgeQuestion = first;
                     return new ChatReply(
                         $"{message}\n\n{FormatQuiz(_pendingQuiz)}" +
@@ -424,6 +426,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             }
 
             _pendingQuiz = aiQuiz;
+            _pendingQuizAt = DateTimeOffset.Now;
             _pendingKnowledgeQuestion = null;
             var aiSource = _learning.LastQuizSource == "strong" ? "DeepSeek" : ModelLabel();
             return new ChatReply(
@@ -440,6 +443,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             if (random is not null)
             {
                 _pendingQuiz = ToQuiz(random);
+                _pendingQuizAt = DateTimeOffset.Now;
                 _pendingKnowledgeQuestion = random;
                 return new ChatReply(
                     $"从题库抽一道：\n\n{FormatQuiz(_pendingQuiz)}" +
@@ -664,6 +668,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                     }
 
                     _pendingQuiz = generated;
+                    _pendingQuizAt = DateTimeOffset.Now;
                     _pendingKnowledgeQuestion = null;
                     var generatedBy = _learning.LastQuizSource == "strong" ? "DeepSeek" : ModelLabel();
                     AddChat("Butler",
@@ -673,6 +678,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
                 var quiz = ToQuiz(known);
                 _pendingQuiz = quiz;
+                _pendingQuizAt = DateTimeOffset.Now;
                 _pendingKnowledgeQuestion = known;
                 AddChat("Butler",
                     $"{FormatQuiz(quiz)}\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
@@ -946,12 +952,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
             HandleLearningEvent(learningEvent);
 
         var category = ForegroundAppClassifier.Classify(info.ProcessName, info.WindowTitle).Category;
-        if (category is ForegroundCategory.VideoLearning
+        var inStudyState = string.Equals(CurrentState.Id, "study", StringComparison.OrdinalIgnoreCase);
+        var learningForeground = category is ForegroundCategory.VideoLearning
             or ForegroundCategory.CodeEditor
-            or ForegroundCategory.AlgorithmPractice)
-        {
+            or ForegroundCategory.AlgorithmPractice;
+
+        // 学习状态或学习类前台都自动出题（学习状态里刷网页/看课都算）。
+        if (learningForeground || (inStudyState && category != ForegroundCategory.Game))
             await MaybeAutoQuizAsync(now, info.WindowTitle, ct);
-        }
 
         await Task.CompletedTask;
     }
@@ -1334,7 +1342,18 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private async Task MaybeAutoQuizAsync(DateTimeOffset now, string title, CancellationToken ct)
     {
-        if (Settings.AutoQuizMinutes <= 0 || _pendingQuiz is not null)
+        if (Settings.AutoQuizMinutes <= 0)
+            return;
+
+        // 上一道题用户一直没答：超过 30 分钟就作废，换下一道，避免一直卡住不出题。
+        if (_pendingQuiz is not null
+            && now - _pendingQuizAt > TimeSpan.FromMinutes(30))
+        {
+            _pendingQuiz = null;
+            _pendingKnowledgeQuestion = null;
+        }
+
+        if (_pendingQuiz is not null)
             return;
         if (now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
             return;
@@ -1345,6 +1364,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         _lastAutoQuizAt = now;
         _pendingQuiz = ToQuiz(question);
+        _pendingQuizAt = now;
         _pendingKnowledgeQuestion = question;
         AddChat("Butler",
             $"学习一会儿了，来道题巩固一下（来自本地题库）：\n\n{FormatQuiz(_pendingQuiz)}" +
@@ -1380,6 +1400,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return;
 
             _pendingQuiz = quiz;
+            _pendingQuizAt = DateTimeOffset.Now;
             _pendingKnowledgeQuestion = known;
             AddChat("Butler", $"{FormatQuiz(quiz)}\n\n（题目来源：{source}；判分由 Butler 规则完成）");
         }
@@ -1650,10 +1671,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private string QuizContext(string? title)
     {
-        var baseTitle = title ?? string.Empty;
-        return string.IsNullOrWhiteSpace(Settings.StudyTopic)
-            ? baseTitle
-            : $"{baseTitle} {Settings.StudyTopic}";
+        // 用户声明的学习主题优先，避免窗口标题里偶然出现的“测试”等词把题目带偏。
+        if (!string.IsNullOrWhiteSpace(Settings.StudyTopic))
+            return Settings.StudyTopic;
+
+        return title ?? string.Empty;
     }
 
     private static Quiz ToQuiz(KnowledgeQuestion question) =>

@@ -575,6 +575,9 @@ public sealed class QuizKnowledgeService
                 if (IsMetaQuestion(question))
                     continue;
 
+                if (IsMojibake(question))
+                    continue;
+
                 var options = new List<string>();
                 if (item.TryGetProperty("options", out var opt) && opt.ValueKind == JsonValueKind.Array)
                     options.AddRange(opt.EnumerateArray()
@@ -630,6 +633,15 @@ public sealed class QuizKnowledgeService
         return body;
     }
 
+    private static bool IsMojibake(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var count = text.Count(c => c is >= '\u00C0' and <= '\u00FF');
+        return count >= 3;
+    }
+
     private void Load()
     {
         try
@@ -639,7 +651,16 @@ public sealed class QuizKnowledgeService
 
             var sources = JsonSerializer.Deserialize<List<KnowledgeSource>>(File.ReadAllText(_path));
             if (sources is not null)
-                _sources.AddRange(sources.Where(s => s.Questions.Count > 0));
+            {
+                _sources.AddRange(sources
+                    .Select(s => s with
+                    {
+                        Questions = s.Questions
+                            .Where(q => !IsMojibake(q.Question))
+                            .ToList()
+                    })
+                    .Where(s => s.Questions.Count > 0));
+            }
         }
         catch (Exception ex)
         {
