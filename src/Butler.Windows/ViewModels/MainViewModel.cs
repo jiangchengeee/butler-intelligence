@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Butler.Core.Models;
+using Butler.Windows.Infrastructure;
 using Butler.Windows.Models;
 using Butler.Windows.Services;
 
@@ -30,6 +31,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly ButlerRuntime _runtime;
     private readonly AppSettings _settings;
     private readonly System.Windows.Threading.Dispatcher _dispatcher;
+    private readonly IAppLog? _log;
 
     private ButlerSuggestion? _pendingSuggestion;
     private StateDefinition? _selectedState;
@@ -39,10 +41,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _inputText = string.Empty;
     private SystemSnapshot? _snapshot;
 
-    public MainViewModel(ButlerRuntime runtime, AppSettings settings)
+    public MainViewModel(ButlerRuntime runtime, AppSettings settings, IAppLog? log = null)
     {
         _runtime = runtime;
         _settings = settings;
+        _log = log;
         _dispatcher = System.Windows.Application.Current.Dispatcher;
 
         ChatMessages = new ObservableCollection<ChatMessageItem>();
@@ -598,7 +601,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void Save()
     {
-        try { _runtime.SaveSettings(); } catch { }
+        try
+        {
+            _runtime.SaveSettings();
+        }
+        catch (Exception ex)
+        {
+            _log?.Warn($"保存设置失败：{ex.Message}");
+        }
     }
 
     private void Post(Action action)

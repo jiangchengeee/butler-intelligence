@@ -103,9 +103,9 @@ public partial class App : System.Windows.Application
                 return;
             }
 
-            var viewModel = new MainViewModel(_runtime, _settings);
+            var viewModel = new MainViewModel(_runtime, _settings, _log);
             _window = new MainWindow(viewModel);
-            _tray = new TrayController(_runtime, ShowWindow, ExitApplication);
+            _tray = new TrayController(_runtime, ShowWindow, ExitApplication, _log);
 
             _runtime.SuggestionRaised += OnSuggestionRaised;
             _runtime.StateChanged += _ => _tray?.RefreshStates();

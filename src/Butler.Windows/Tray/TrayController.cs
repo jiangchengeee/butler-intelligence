@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using Butler.Windows.Infrastructure;
 using Butler.Windows.Interop;
 using Butler.Windows.Models;
 using Butler.Windows.Services;
@@ -13,6 +14,7 @@ public sealed class TrayController : IDisposable
     private readonly ButlerRuntime _runtime;
     private readonly Action _show;
     private readonly Action _exit;
+    private readonly IAppLog? _log;
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _statesMenu;
@@ -21,11 +23,12 @@ public sealed class TrayController : IDisposable
     private readonly Icon _icon;
     private bool _disposed;
 
-    public TrayController(ButlerRuntime runtime, Action show, Action exit)
+    public TrayController(ButlerRuntime runtime, Action show, Action exit, IAppLog? log = null)
     {
         _runtime = runtime;
         _show = show;
         _exit = exit;
+        _log = log;
 
         _icon = CreateIcon();
 
@@ -90,8 +93,14 @@ public sealed class TrayController : IDisposable
                 };
                 item.Click += async (_, _) =>
                 {
-                    try { await _runtime.SwitchStateAsync(state.Id); }
-                    catch { }
+                    try
+                    {
+                        await _runtime.SwitchStateAsync(state.Id);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log?.Warn($"从托盘切换状态失败（{state.Name}）：{ex.Message}");
+                    }
                 };
                 _statesMenu.DropDownItems.Add(item);
             }
