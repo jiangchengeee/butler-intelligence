@@ -118,6 +118,7 @@ public sealed class VpnAutoPolicy
     private DateTimeOffset _lastHealthCheck = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBlockedOpen = DateTimeOffset.MinValue;
     private DateTimeOffset _lastBlockedRotate = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastRegionFixAt = DateTimeOffset.MinValue;
     private DateTimeOffset _blockedRotateWindow = DateTimeOffset.MinValue;
     private int _blockedRotateCount;
     private readonly Dictionary<string, (DateTimeOffset At, bool Reachable)> _directProbeCache = new();
@@ -193,6 +194,13 @@ public sealed class VpnAutoPolicy
 
         return BlockedPagePatterns.Any(p => p.IsMatch(title));
     }
+
+    private static readonly Regex RegionBlockedPattern = new(
+        "国家/地区|所在国家|地区不支持|地区限制|not available in your country|unsupported region|unavailable in your country",
+        RegexOptions.IgnoreCase);
+
+    public static bool IsRegionBlockedTitle(string? title) =>
+        !string.IsNullOrWhiteSpace(title) && RegionBlockedPattern.IsMatch(title);
 
     /// <summary>标题卡在“裸域名”（页面一直没加载出来）时返回该域名，否则 null。</summary>
     public static string? BareDomainOfTitle(string? title)
@@ -299,7 +307,7 @@ public sealed class VpnAutoPolicy
                         _lastBlockedRotate = now;
                         _blockedRotateCount++;
                         _lastForeignSeen = now; // 别在恢复期间被空闲策略关掉
-                        var region = await _vpn.SelectRegionNodeAsync(ct);
+                        var region = await _vpn.SelectRegionNodeAsync(null, ct);
                         _notify($"页面仍打不开，{region}。已自动刷新页面。");
                         _refreshBrowser?.Invoke();
                     }
@@ -399,6 +407,23 @@ public sealed class VpnAutoPolicy
                     _notify(health);
             }
 
+            // Gemini 对地区敏感：香港节点不支持；页面提示地区限制或当前节点是香港时，
+            // 自动切到美国节点（2 分钟冷却）。
+            var gemini = string.Equals(site, "Gemini", StringComparison.OrdinalIgnoreCase);
+            var hkNode = status.Node is not null
+                         && (status.Node.Contains("香港", StringComparison.Ordinal)
+                             || status.Node.Contains("HK", StringComparison.OrdinalIgnoreCase));
+            if (gemini
+                && (IsRegionBlockedTitle(foreground.WindowTitle) || hkNode)
+                && now - _lastRegionFixAt >= TimeSpan.FromMinutes(2))
+            {
+                _lastRegionFixAt = now;
+                _lastForeignSeen = now;
+                var region = await _vpn.SelectRegionNodeAsync("美国", ct);
+                _notify($"Gemini 在部分节点（如香港）不可用，{region}；刷新页面试试。");
+                _refreshBrowser?.Invoke();
+            }
+
             return;
         }
 
@@ -435,8 +460,19 @@ public sealed class VpnAutoPolicy
             _autoSite = site;
             _manualOverride = false;
             _lastHealthCheck = DateTimeOffset.Now;
-            _notify($"检测到 {site}，已自动开启 VPN；如果页面已经报错，刷新一下即可。");
+            var autoSite = site;
+            if (string.Equals(site, "Gemini", StringComparison.OrdinalIgnoreCase))
+            {
+                // Gemini 不支持香港等地区，直接挑美国节点。
+                var region = await _vpn.SelectRegionNodeAsync("美国", ct);
+                _notify($"检测到 {site}，已自动开启 VPN；{region}。如果页面已经报错，刷新一下即可。");
+            }
+            else
+            {
+                _notify($"检测到 {site}，已自动开启 VPN；如果页面已经报错，刷新一下即可。");
+            }
 
+            _autoSite = autoSite;
             var health = await _vpn.EnsureHealthyAsync(ct);
             if (!string.IsNullOrWhiteSpace(health))
                 _notify(health);

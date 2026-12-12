@@ -384,6 +384,19 @@ public sealed class ButlerRuntime : IAsyncDisposable
         // 明确提到 Google/YouTube 等外网站点时，先把 VPN 打开。
         await _vpnPolicy.EnsureForTextAsync(text, ct);
 
+        var regionRequest = new[]
+        {
+            ("美国节点", "美国"), ("美国线路", "美国"), ("用美国", "美国"),
+            ("日本节点", "日本"), ("日本线路", "日本"),
+            ("新加坡节点", "新加坡"), ("台湾节点", "台湾"), ("香港节点", "香港")
+        }.FirstOrDefault(r => text.Contains(r.Item1, StringComparison.Ordinal));
+
+        if (!string.IsNullOrEmpty(regionRequest.Item1))
+        {
+            var message = await _vpn.SelectRegionNodeAsync(regionRequest.Item2, ct);
+            return RuleReply(message);
+        }
+
         if (text.Contains("换节点", StringComparison.Ordinal)
             || text.Contains("网络不好", StringComparison.Ordinal)
             || text.Contains("网络卡", StringComparison.Ordinal))

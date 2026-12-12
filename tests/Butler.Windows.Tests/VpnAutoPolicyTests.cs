@@ -59,6 +59,21 @@ public class VpnAutoPolicyTests
     }
 
     [Theory]
+    [InlineData("Gemini - 目前无法在你所在的国家/地区使用")]
+    [InlineData("Gemini is not available in your country")]
+    [InlineData("此服务在您所在地区不支持")]
+    public void RegionBlockedTitle_IsDetected(string title)
+    {
+        Assert.True(VpnAutoPolicy.IsRegionBlockedTitle(title));
+    }
+
+    [Fact]
+    public void NormalGeminiTitle_IsNotRegionBlocked()
+    {
+        Assert.False(VpnAutoPolicy.IsRegionBlockedTitle("Gemini - Google"));
+    }
+
+    [Theory]
     [InlineData("vimeo.com - Google Chrome", "vimeo.com")]
     [InlineData("example.org", "example.org")]
     public void BareDomainTitle_IsDetected(string title, string expected)

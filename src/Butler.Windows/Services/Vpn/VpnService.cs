@@ -260,7 +260,7 @@ public sealed class VpnService : IDisposable
     }
 
     /// <summary>选一个和当前不同区域的节点（香港/新加坡/美国/台湾优先），用于页面仍打不开时换个出口。</summary>
-    public async Task<string> SelectRegionNodeAsync(CancellationToken ct = default)
+    public async Task<string> SelectRegionNodeAsync(string? preferredRegion = null, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
         try
@@ -272,7 +272,11 @@ public sealed class VpnService : IDisposable
             var current = (await clash.GetStatusAsync(ct))?.Node;
             string? picked = null;
 
-            foreach (var region in new[] { "香港", "新加坡", "美国", "台湾" })
+            var regions = preferredRegion is null
+                ? new[] { "美国", "日本", "新加坡", "台湾", "香港" }
+                : new[] { preferredRegion }.Concat(new[] { "美国", "日本", "新加坡", "台湾" }).ToArray();
+
+            foreach (var region in regions)
             {
                 picked = nodes.FirstOrDefault(n =>
                     n.Contains(region, StringComparison.Ordinal)
