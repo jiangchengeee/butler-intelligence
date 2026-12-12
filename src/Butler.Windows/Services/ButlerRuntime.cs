@@ -67,6 +67,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private bool _clashVergeSetupRunning;
     private Quiz? _pendingQuiz;
     private DateTimeOffset _pendingQuizAt = DateTimeOffset.MinValue;
+    private Quiz? _preparedQuiz;
+    private KnowledgeQuestion? _preparedKnowledgeQuestion;
+    private string? _preparedSource;
+    private DateTimeOffset _preparedAt = DateTimeOffset.MinValue;
+    private bool _preparingQuiz;
     private KnowledgeQuestion? _pendingKnowledgeQuestion;
     private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
@@ -627,6 +632,25 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
+                // 已经预生成好：点确认立刻显示，不用再等。
+                if (_preparedQuiz is not null
+                    && _pendingQuiz is null
+                    && DateTimeOffset.Now - _preparedAt < TimeSpan.FromMinutes(30))
+                {
+                    var prepared = _preparedQuiz;
+                    var preparedKnowledge = _preparedKnowledgeQuestion;
+                    var preparedSource = _preparedSource ?? "本地题库";
+                    _preparedQuiz = null;
+                    _preparedKnowledgeQuestion = null;
+                    _preparedSource = null;
+                    _pendingQuiz = prepared;
+                    _pendingQuizAt = DateTimeOffset.Now;
+                    _pendingKnowledgeQuestion = preparedKnowledge;
+                    AddChat("Butler",
+                        $"{FormatQuiz(prepared)}\n\n（题目来源：{preparedSource}；判分由 Butler 规则完成）");
+                    return true;
+                }
+
                 // 先查本地题库；题库没有匹配时，按当前学科主题让模型现场出题（不再凭空编无关题）。
                 // 用建议里带的课程标题：点卡片时前台已经变成 Butler 自己，_lastTitle 不可靠。
                 var quizContext = !string.IsNullOrWhiteSpace(suggestion.Payload)
@@ -935,7 +959,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         // 只有「学习」状态才自动出题；日常状态刷视频不打扰。
         if (inStudyState && category != ForegroundCategory.Game)
-            MaybeAutoQuiz(now, info.WindowTitle);
+            _ = PrepareAutoQuizAsync(now, info.WindowTitle, force: false);
 
         // 看视频时阻止关屏/睡眠。
         UpdateMediaAwake();
@@ -1319,35 +1343,72 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
     }
 
-    private void MaybeAutoQuiz(DateTimeOffset now, string title)
+    /// <summary>到点先悄悄把题准备好，准备好了才弹卡片；用户点确认时瞬间显示。</summary>
+    private async Task PrepareAutoQuizAsync(DateTimeOffset now, string title, bool force)
     {
+        if (_preparingQuiz || _pendingQuiz is not null)
+            return;
+
+        if (_preparedQuiz is not null)
+        {
+            if (now - _preparedAt < TimeSpan.FromMinutes(30))
+                return;
+            _preparedQuiz = null;
+            _preparedKnowledgeQuestion = null;
+            _preparedSource = null;
+        }
+
+        if (!force && now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
+            return;
         if (Settings.AutoQuizMinutes <= 0)
             return;
 
-        // 上一道题用户一直没答：超过 30 分钟就作废，换下一道，避免一直卡住不出题。
-        if (_pendingQuiz is not null
-            && now - _pendingQuizAt > TimeSpan.FromMinutes(30))
+        _preparingQuiz = true;
+        try
         {
-            _pendingQuiz = null;
-            _pendingKnowledgeQuestion = null;
+            var context = QuizContext(title);
+            var known = await _quizKnowledge.PickForContextAsync(context, CancellationToken.None);
+            Quiz? quiz = known is null ? null : ToQuiz(known);
+            var source = "本地题库";
+
+            if (quiz is null)
+            {
+                // 题库没有就现场生成；生成不出来就不弹卡片，避免"点了却没有题"。
+                if (!QuizKnowledgeService.HasKnownTopic(context))
+                    return;
+
+                quiz = await _learning.GenerateQuizAsync(context, CancellationToken.None);
+                if (quiz is null)
+                    return;
+
+                source = _learning.LastQuizSource == "strong"
+                    ? "DeepSeek 生成"
+                    : $"{ModelLabel()} 生成";
+            }
+
+            _preparedQuiz = quiz;
+            _preparedKnowledgeQuestion = known;
+            _preparedSource = source;
+            _preparedAt = now;
+            _lastAutoQuizAt = now;
+
+            RaiseSuggestion(new ButlerSuggestion(
+                ButlerSuggestionKind.LearningQuiz,
+                "学习一会儿了，来道题巩固一下？",
+                "题目已经准备好了，点一下直接出题。",
+                null,
+                0.7,
+                RiskLevel.Low,
+                title));
         }
-
-        if (_pendingQuiz is not null)
-            return;
-        if (now - _lastAutoQuizAt < TimeSpan.FromMinutes(Settings.AutoQuizMinutes))
-            return;
-
-        _lastAutoQuizAt = now;
-
-        // 先弹卡片问一下，用户点了才真正出题（不在刷视频时直接塞题）。
-        RaiseSuggestion(new ButlerSuggestion(
-            ButlerSuggestionKind.LearningQuiz,
-            "学习一会儿了，来道题巩固一下？",
-            $"点一下就从本地题库（或模型）出一道题，主题：{Trim(QuizContext(title))}。",
-            null,
-            0.7,
-            RiskLevel.Low,
-            title));
+        catch (Exception ex)
+        {
+            _log.Warn($"预生成题目失败：{ex.Message}");
+        }
+        finally
+        {
+            _preparingQuiz = false;
+        }
     }
 
     private void HandleLearningEvent(LearningEvent learningEvent)
@@ -1366,15 +1427,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 break;
 
             case LearningEventKind.VideoFinished:
-                // 看完视频先弹卡片问一下，用户点了才出题。
-                RaiseSuggestion(new ButlerSuggestion(
-                    ButlerSuggestionKind.LearningQuiz,
-                    "看完视频，来道自测题？",
-                    $"检验一下刚才「{Trim(learningEvent.WindowTitle)}」学到的内容。",
-                    null,
-                    0.65,
-                    RiskLevel.Low,
-                    learningEvent.WindowTitle));
+                // 看完视频先把题准备好，准备好才弹卡片。
+                _ = PrepareAutoQuizAsync(DateTimeOffset.Now, learningEvent.WindowTitle, force: true);
                 break;
         }
     }
@@ -1539,6 +1593,13 @@ public sealed class ButlerRuntime : IAsyncDisposable
     /// <summary>用户点“不再提醒”：持久化，重启后也不再弹同一条建议。</summary>
     public void DismissSuggestion(ButlerSuggestion suggestion)
     {
+        if (suggestion.Kind == ButlerSuggestionKind.LearningQuiz)
+        {
+            _preparedQuiz = null;
+            _preparedKnowledgeQuestion = null;
+            _preparedSource = null;
+        }
+
         var key = SuggestionKey(suggestion);
         lock (_settingsGate)
         {
