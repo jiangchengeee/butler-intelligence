@@ -163,34 +163,49 @@ public partial class App : System.Windows.Application
 
     private async void ExitApplication()
     {
-        if (_exitStarted)
-            return;
-
-        _exitStarted = true;
-        _tray?.Dispose();
-        _tray = null;
-
-        if (_window is not null)
+        try
         {
-            _window.ForceClose();
-            _window = null;
-        }
+            if (_exitStarted)
+                return;
 
-        if (_runtime is not null)
-        {
+            _exitStarted = true;
+            _tray?.Dispose();
+            _tray = null;
+
+            if (_window is not null)
+            {
+                _window.ForceClose();
+                _window = null;
+            }
+
+            if (_runtime is not null)
+            {
+                try
+                {
+                    await _runtime.DisposeAsync();
+                }
+                catch (Exception ex)
+                {
+                    _log?.Error("退出时清理失败", ex);
+                }
+
+                _runtime = null;
+            }
+
             try
             {
-                await _runtime.DisposeAsync();
+                Shutdown();
             }
             catch (Exception ex)
             {
-                _log?.Error("退出时清理失败", ex);
+                _log?.Error("退出时 Shutdown 失败", ex);
             }
-
-            _runtime = null;
         }
-
-        Shutdown();
+        catch (Exception ex)
+        {
+            _log?.Error("退出流程异常", ex);
+            try { Shutdown(); } catch { /* 退出阶段最后兜底 */ }
+        }
     }
 
     private async Task<int> RunSelfTestAsync(ButlerRuntime runtime)
