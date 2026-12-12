@@ -328,6 +328,27 @@ public sealed class ButlerRuntime : IAsyncDisposable
             }
         }
 
+        // 本地化整站：抓一批文章页生成题目，存本地题库。
+        if (text.Contains("本地化", StringComparison.Ordinal))
+        {
+            var siteMatch = Regex.Match(text, @"https?://[^\s]+");
+            var target = siteMatch.Success
+                ? siteMatch.Value.TrimEnd('。', '，', ',', ')', '）', '"', '\'')
+                : (text.Contains("小林", StringComparison.Ordinal)
+                   || text.Contains("xiaolincoding", StringComparison.OrdinalIgnoreCase)
+                    ? "https://xiaolincoding.com/"
+                    : string.Empty);
+
+            if (target.Length == 0)
+                return RuleReply("要本地化哪个站？例如「本地化 https://xiaolincoding.com/」。");
+
+            AddChat("Butler", $"开始本地化 {target}：抓页面 → 生成题目 → 存本地题库，可能要几分钟…");
+            using var siteTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            var (pages, questions, message) = await _quizKnowledge.ImportSiteAsync(
+                target, 12, progress => AddChat("系统", progress), siteTimeout.Token);
+            return RuleReply(message);
+        }
+
         // 题库：出题 <网址> / 我的题库 / 随机出题
         var urlMatch = Regex.Match(text, @"https?://[^\s]+");
         if (urlMatch.Success)
@@ -1330,6 +1351,44 @@ public sealed class ButlerRuntime : IAsyncDisposable
             "\n\n（题目来源：本地题库；判分由 Butler 规则完成）");
     }
 
+    private async Task TryAskLearningQuizAsync(string title)
+    {
+        if (_pendingQuiz is not null)
+            return;
+
+        try
+        {
+            var context = QuizContext(title);
+            var known = await _quizKnowledge.PickForContextAsync(context, CancellationToken.None);
+            Quiz? quiz = known is null ? null : ToQuiz(known);
+            var source = "本地题库";
+
+            if (quiz is null)
+            {
+                // 没识别出学习主题就不问；识别出来了才让模型生成，生成失败也不问。
+                if (!QuizKnowledgeService.HasKnownTopic(context))
+                    return;
+
+                quiz = await _learning.GenerateQuizAsync(context, CancellationToken.None);
+                if (quiz is null)
+                    return;
+
+                source = _learning.LastQuizSource == "strong" ? "DeepSeek 生成" : $"{ModelLabel()} 生成";
+            }
+
+            if (_pendingQuiz is not null)
+                return;
+
+            _pendingQuiz = quiz;
+            _pendingKnowledgeQuestion = known;
+            AddChat("Butler", $"{FormatQuiz(quiz)}\n\n（题目来源：{source}；判分由 Butler 规则完成）");
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"学习出题失败：{ex.Message}");
+        }
+    }
+
     private void HandleLearningEvent(LearningEvent learningEvent)
     {
         switch (learningEvent.Kind)
@@ -1346,14 +1405,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 break;
 
             case LearningEventKind.VideoFinished:
-                RaiseSuggestion(new ButlerSuggestion(
-                    ButlerSuggestionKind.LearningQuiz,
-                    "看完视频，来道自测题？",
-                    $"检验一下刚才「{Trim(learningEvent.WindowTitle)}」学到的内容。",
-                    null,
-                    0.65,
-                    RiskLevel.Low,
-                    learningEvent.WindowTitle));
+                // 先自测：能选到/生成出合格题目才直接发到聊天框，避免瞎问。
+                _ = TryAskLearningQuizAsync(learningEvent.WindowTitle);
                 break;
         }
     }

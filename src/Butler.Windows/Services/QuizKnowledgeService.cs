@@ -162,16 +162,29 @@ public sealed class QuizKnowledgeService
     {
         var now = DateTimeOffset.UtcNow;
         var candidates = questions
-            .Where(q => !_stats.TryGetValue(Key(q), out var st)
-                        || now - st.LastAsked >= TimeSpan.FromMinutes(10))
+            .Select(q => (Question: q,
+                Stat: _stats.TryGetValue(Key(q), out var stat) ? stat : null))
             .ToList();
-        if (candidates.Count == 0)
-            candidates = questions;
 
-        return candidates
-            .OrderByDescending(ScoreOf)
-            .ThenBy(_ => Random.Shared.Next())
-            .FirstOrDefault();
+        // 1. 最近答错的优先（至少隔 30 分钟再问）。
+        var wrong = candidates
+            .Where(x => x.Stat is { Wrong: > 0 }
+                        && now - x.Stat.LastAsked >= TimeSpan.FromMinutes(30))
+            .OrderBy(x => x.Stat!.LastAsked)
+            .ToList();
+        if (wrong.Count > 0)
+            return wrong[0].Question;
+
+        // 2. 没问过的题。
+        var fresh = candidates.Where(x => x.Stat is null).ToList();
+        if (fresh.Count > 0)
+            return fresh[Random.Shared.Next(fresh.Count)].Question;
+
+        // 3. 都问过：选最久没问的，但 12 小时内问过的题不再重复（避免反复问同一道）。
+        var oldest = candidates.OrderBy(x => x.Stat!.LastAsked).First();
+        return now - oldest.Stat!.LastAsked >= TimeSpan.FromHours(12)
+            ? oldest.Question
+            : null;
     }
 
     public KnowledgeQuestion? RandomQuestion()
@@ -247,21 +260,7 @@ public sealed class QuizKnowledgeService
 
             all = matched;
 
-            var now = DateTimeOffset.UtcNow;
-            var candidates = all
-                .Where(x => !_stats.TryGetValue(Key(x.Question), out var st)
-                            || now - st.LastAsked >= TimeSpan.FromMinutes(10))
-                .ToList();
-            if (candidates.Count == 0)
-                candidates = all;
-
-            var scored = candidates
-                .Select(x => (x.Question, Score: ScoreOf(x.Question)))
-                .OrderByDescending(x => x.Score)
-                .ThenBy(_ => Random.Shared.Next())
-                .ToList();
-
-            return scored.FirstOrDefault().Question;
+            return PickFrom(all.Select(x => x.Question).ToList());
         }
     }
 
@@ -300,6 +299,164 @@ public sealed class QuizKnowledgeService
         public int Correct { get; set; }
         public int Wrong { get; set; }
         public DateTimeOffset LastAsked { get; set; }
+    }
+
+    /// <summary>抓取一个站点的若干文章页，批量生成题目并存本地（个人学习用途，限制页数）。</summary>
+    public async Task<(int Pages, int Questions, string Message)> ImportSiteAsync(
+        string url, int maxPages, Action<string>? progress, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var root)
+            || (root.Scheme != Uri.UriSchemeHttp && root.Scheme != Uri.UriSchemeHttps))
+            return (0, 0, "网址不合法，只支持 http/https。");
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36");
+
+        try
+        {
+            var robots = await http.GetStringAsync(new Uri(root, "/robots.txt"), ct);
+            if (robots.Contains("Disallow: /", StringComparison.OrdinalIgnoreCase))
+                return (0, 0, "这个站的 robots.txt 禁止抓取，我尊重站点设置，不做本地化。");
+        }
+        catch
+        {
+            // robots.txt 不存在或拿不到，按允许处理。
+        }
+
+        progress?.Invoke($"正在读取 {root.Host} 的页面列表…");
+        var home = await FetchPageAsync(http, root, ct);
+        if (home is null)
+            return (0, 0, "首页抓取失败，检查网址或稍后再试。");
+
+        var links = ExtractLinks(home.Value.Html, root)
+            .Where(u => IsProbablyArticle(u))
+            .DistinctBy(u => u.ToString(), StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(u => ScoreLink(u))
+            .Take(Math.Clamp(maxPages, 1, 20))
+            .ToList();
+
+        if (links.Count == 0)
+            return (0, 0, "没在首页找到可抓取的文章链接。");
+
+        var provider = _fallbackLlm ?? _llm;
+        var pages = 0;
+        var total = 0;
+        foreach (var link in links)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Invoke($"({pages + 1}/{links.Count}) 抓取 {link.Host}{link.AbsolutePath}…");
+
+            var page = await FetchPageAsync(http, link, ct);
+            if (page is null || page.Value.Text.Length < 300)
+                continue;
+
+            var system =
+                "你是出题助手。根据给定的学习资料，出中文选择题。" +
+                "只输出 json 数组，格式：" +
+                "[{\"question\":\"题干\",\"options\":[\"A选项\",\"B选项\",\"C选项\",\"D选项\"]," +
+                "\"answerIndex\":0,\"explanation\":\"解析\"}]。" +
+                "每题 4 个选项、答案唯一；不要出浏览器/播放器/界面操作类题目。";
+            var user = $"资料标题：{page.Value.Title}\n请出 3 道题，覆盖核心知识点。\n\n资料正文：\n"
+                       + page.Value.Text[..Math.Min(page.Value.Text.Length, MaxContentChars)];
+
+            var questions = await TryGenerateAsync(provider, system, user, 3, ct);
+            if (questions.Count == 0)
+                continue;
+
+            lock (_gate)
+            {
+                _sources.RemoveAll(s => string.Equals(s.Url, link.ToString(), StringComparison.OrdinalIgnoreCase));
+                _sources.Add(new KnowledgeSource(link.ToString(), page.Value.Title,
+                    DateTimeOffset.Now, questions));
+                _sources.Sort((a, b) => b.FetchedAt.CompareTo(a.FetchedAt));
+                Save();
+            }
+
+            pages++;
+            total += questions.Count;
+            await Task.Delay(300, ct);
+
+            if (total >= 60)
+                break;
+        }
+
+        return pages == 0
+            ? (0, 0, "没有成功生成题目，换一个站点或稍后再试。")
+            : (pages, total, $"本地化完成：{pages} 个页面，生成 {total} 道题，已存入本地题库。");
+    }
+
+    private async Task<(string Title, string Text, string Html)?> FetchPageAsync(
+        HttpClient http, Uri uri, CancellationToken ct)
+    {
+        try
+        {
+            using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            if (bytes.Length > MaxHtmlBytes)
+                return null;
+
+            var html = Encoding.UTF8.GetString(bytes);
+            return (ExtractTitle(html, uri), ExtractText(html), html);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static IEnumerable<Uri> ExtractLinks(string html, Uri baseUri)
+    {
+        var host = baseUri.Host;
+        foreach (System.Text.RegularExpressions.Match match in
+                 System.Text.RegularExpressions.Regex.Matches(
+                     html, "href\\s*=\\s*[\"']([^\"'#]+)[\"']", RegexOptions.IgnoreCase))
+        {
+            var raw = match.Groups[1].Value.Trim();
+            if (raw.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase)
+                || raw.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!Uri.TryCreate(baseUri, raw, out var absolute))
+                continue;
+
+            if (!string.Equals(absolute.Host, host, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            yield return absolute;
+        }
+    }
+
+    private static bool IsProbablyArticle(Uri uri)
+    {
+        var path = uri.AbsolutePath.ToLowerInvariant();
+        if (path is "/" or "")
+            return true; // 首页也可能有内容
+
+        string[] bad = { ".pdf", ".zip", ".exe", ".png", ".jpg", ".jpeg", ".gif", ".svg",
+                         ".css", ".js", ".xml", "login", "logout", "account", "signup",
+                         "project", "other", "salary", "reader_nb", "cs_learn" };
+        if (bad.Any(b => path.Contains(b, StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        return true;
+    }
+
+    private static int ScoreLink(Uri uri)
+    {
+        var path = uri.AbsolutePath.ToLowerInvariant();
+        var score = 0;
+        foreach (var keyword in new[] { "interview", "mysql", "redis", "network", "os", "cpp",
+                                        "java", "python", "agent", "rag", "algorithm" })
+        {
+            if (path.Contains(keyword, StringComparison.Ordinal))
+                score += 10;
+        }
+
+        return score;
     }
 
     /// <summary>抓取一个网址、生成题目并入库；同一网址重复导入会覆盖旧题。</summary>
