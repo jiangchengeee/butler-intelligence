@@ -1,7 +1,7 @@
 # 维护待办（第一轮）
 
 > 基线：commit `9e3ac0e`（2026-12-13）。改之前先 `git branch --show-current && git log -1 --oneline` 确认 HEAD 未漂移；行号基于该 commit。
-> 规模：`src/` 共 113 个 C# 文件 / 13,664 行；测试 160 个（Core 42 + Windows 118）。
+> 规模（排除 `obj/`、`bin/` 后）：`src/` 82 个 `.cs` / 11,002 行；`tests/` 31 个 `.cs` / 2,662 行；合计 113 个 / 13,664 行。测试 160 个（Core 42 + Windows 118）。
 
 ---
 
@@ -147,6 +147,8 @@ private async void ExitApplication()
     }
 }
 ```
+
+> **注意**：`Shutdown()` 在 try 末尾与 catch 中各有一次调用。`_exitStarted` 已防止"退出流程重入"，但要确认 `Shutdown()` 本身**幂等**（重复调用不会抛异常或重复释放资源）——若不确定，改成 `try { Shutdown(); } catch { }`。
 
 ### 任务 C：抽取 `LoopScheduler`（1 小时，本轮一并完成）
 
