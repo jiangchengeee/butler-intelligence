@@ -957,9 +957,15 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var category = ForegroundAppClassifier.Classify(info.ProcessName, info.WindowTitle).Category;
         var inStudyState = string.Equals(CurrentState.Id, "study", StringComparison.OrdinalIgnoreCase);
 
-        // 只有「学习」状态才自动出题；日常状态刷视频不打扰。
-        if (inStudyState && category != ForegroundCategory.Game)
+        // 只有「学习」状态、确实在学习内容上、且没走神时才准备出题。
+        // 窗口标题太泛（如只有站点名）或明显不相关（游戏、娱乐视频）就不出题。
+        if (inStudyState
+            && category != ForegroundCategory.Game
+            && idle < TimeSpan.FromMinutes(2)
+            && IsStudyRelevant(category, info.WindowTitle))
+        {
             _ = PrepareAutoQuizAsync(now, info.WindowTitle, force: false);
+        }
 
         // 看视频时阻止关屏/睡眠。
         UpdateMediaAwake();
@@ -1341,6 +1347,20 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             _log.Warn($"挖掘候选状态失败：{ex.Message}");
         }
+    }
+
+    /// <summary>当前窗口是否确实在学习内容上（标题里要有学科关键词，而不是只有站点名/娱乐内容）。</summary>
+    private static bool IsStudyRelevant(ForegroundCategory category, string? title)
+    {
+        if (category is ForegroundCategory.CodeEditor or ForegroundCategory.AlgorithmPractice)
+            return true;
+
+        // 浏览器/视频：标题必须能看出学科（C++、MySQL、网络、操作系统等），
+        // 否则视为刷视频/开小差，不出题。
+        if (category is ForegroundCategory.Browser or ForegroundCategory.VideoLearning)
+            return QuizKnowledgeService.HasKnownTopic(title);
+
+        return false;
     }
 
     /// <summary>到点先悄悄把题准备好，准备好了才弹卡片；用户点确认时瞬间显示。</summary>
