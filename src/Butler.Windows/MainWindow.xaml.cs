@@ -72,6 +72,12 @@ public partial class MainWindow : Window
             await vm.SetupLocalModelAsync();
     }
 
+    private async void OnSaveDeepSeekKey(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+            await vm.SaveAndTestDeepSeekAsync();
+    }
+
     public void ForceClose()
     {
         _allowClose = true;

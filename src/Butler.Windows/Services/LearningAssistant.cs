@@ -129,9 +129,9 @@ public sealed class LearningAssistant
 
         var content = await SafeCompleteAsync(
             "你是学习助手。只输出 JSON：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
-            "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须考查课程所属学科的知识点，" +
+            "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须考查视频所属学科的知识点（如编程、数据库、网络、操作系统），" +
             "绝对不要出关于浏览器、播放器、标签页、刷新页面、界面操作这类水题。" +
-            "如果从标题判断不出课程内容，输出 {\"question\":null}。",
+            "如果从标题判断不出学科内容，输出 {\"question\":null}。",
             user,
             ct);
 

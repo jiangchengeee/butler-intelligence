@@ -325,10 +325,21 @@
                                 <TextBlock Text="DeepSeek Key（推荐用环境变量 DEEPSEEK_API_KEY；填这里会明文存在本地 settings.json）"
                                            FontSize="9.5" Foreground="{StaticResource SubTextBrush}"
                                            TextWrapping="Wrap" Margin="0,6,0,2" />
-                                <TextBox Text="{Binding DeepSeekApiKey, UpdateSourceTrigger=LostFocus}"
-                                         Background="#FF2C2C3A" Foreground="{StaticResource TextBrush}"
-                                         BorderBrush="#33FFFFFF" BorderThickness="1" CaretBrush="White"
-                                         Padding="8,6" FontSize="11" />
+                                <Grid Margin="0,0,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding DeepSeekApiKey, UpdateSourceTrigger=LostFocus}"
+                                             Background="#FF2C2C3A" Foreground="{StaticResource TextBrush}"
+                                             BorderBrush="#33FFFFFF" BorderThickness="1" CaretBrush="White"
+                                             Padding="8,6" FontSize="11" />
+                                    <Button Grid.Column="1" Content="保存并测试" Style="{StaticResource FlatButton}"
+                                            Margin="6,0,0,0" Padding="10,4" Click="OnSaveDeepSeekKey" />
+                                </Grid>
+                                <TextBlock Text="{Binding DeepSeekKeyStatus}" FontSize="9.5"
+                                           Foreground="{StaticResource MetricBrush}" TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
                                 <CheckBox Content="允许自动关闭后台程序（置信度 ≥ 90%）"
                                           IsChecked="{Binding AllowAutoClose}" />
 

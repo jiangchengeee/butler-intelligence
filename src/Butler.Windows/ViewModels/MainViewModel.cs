@@ -1,6 +1,10 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
 using Butler.Core.Models;
 using Butler.Windows.Models;
 using Butler.Windows.Services;
@@ -163,8 +167,64 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _settings.DeepSeekApiKey = v;
             Save();
             Raise();
+            DeepSeekKeyStatus = string.Empty;
         }
     }
+
+    private string _deepSeekKeyStatus = string.Empty;
+
+    public string DeepSeekKeyStatus
+    {
+        get => _deepSeekKeyStatus;
+        private set
+        {
+            if (_deepSeekKeyStatus == value)
+                return;
+            _deepSeekKeyStatus = value;
+            Raise(nameof(DeepSeekKeyStatus));
+        }
+    }
+
+    public async Task SaveAndTestDeepSeekAsync()
+    {
+        var key = (_settings.DeepSeekApiKey ?? string.Empty).Trim();
+        if (key.Length == 0)
+        {
+            DeepSeekKeyStatus = "还没填 Key；也可以用环境变量 DEEPSEEK_API_KEY。";
+            return;
+        }
+
+        _settings.DeepSeekApiKey = key;
+        Save();
+        DeepSeekKeyStatus = "已保存，正在测试连接…";
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            var payload = JsonSerializer.Serialize(new
+            {
+                model = "deepseek-chat",
+                messages = new[] { new { role = "user", content = "回复OK" } },
+                max_tokens = 5
+            });
+            using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync(
+                "https://api.deepseek.com/chat/completions", content);
+            var text = await response.Content.ReadAsStringAsync();
+
+            DeepSeekKeyStatus = response.IsSuccessStatusCode
+                ? "已保存；连接成功 ✅ DeepSeek 可用（本地模型不可用时会自动用它）"
+                : $"已保存；连接失败 HTTP {(int)response.StatusCode}：{TrimStatus(text)}";
+        }
+        catch (Exception ex)
+        {
+            DeepSeekKeyStatus = $"已保存；连接失败：{ex.Message}";
+        }
+    }
+
+    private static string TrimStatus(string text) =>
+        text.Length <= 120 ? text : text[..120] + "…";
 
     public string AiStatusText => _runtime.LocalModelStatus;
 

@@ -563,15 +563,25 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
-                // 只从本地题库出题（题库内容来自成功抓取的页面）。
-                // 抓不到正文 / 没有对应主题时宁可不问，也不凭空编题。
+                // 先查本地题库；题库没有匹配时，按当前学科主题让模型现场出题（不再凭空编无关题）。
                 var known = await _quizKnowledge.PickForContextAsync(_lastTitle, CancellationToken.None);
                 if (known is null)
                 {
+                    AddChat("Butler", $"题库没有匹配的题，正在让 {ModelLabel()} 出一道（可能要几十秒）…");
+                    var generated = await _learning.GenerateQuizAsync(_lastTitle, CancellationToken.None);
+                    if (generated is null)
+                    {
+                        AddChat("Butler",
+                            "模型这次没生成出合格题目（没识别出学科主题、内容不足或拒答）。\n\n" +
+                            "建议把课程资料导入题库：「出题 <网址>」。\n\n" +
+                            "（来源：Butler 规则）");
+                        return true;
+                    }
+
+                    _pendingQuiz = generated;
+                    _pendingKnowledgeQuestion = null;
                     AddChat("Butler",
-                        "题库里还没有这门课的内容（或课程页抓不到正文），我不会凭空出题。\n\n" +
-                        "先把能抓到的课程资料/文章导入题库：「出题 <网址>」。\n\n" +
-                        "（来源：Butler 规则）");
+                        $"{FormatQuiz(generated)}\n\n（题目由 {ModelLabel()} 生成）");
                     return true;
                 }
 
