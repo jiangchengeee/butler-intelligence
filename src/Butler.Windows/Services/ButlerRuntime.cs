@@ -83,6 +83,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _settingsStore = settingsStore;
         _log = log;
         _services = services;
+        log.Info(services.DeepSeek is null
+            ? "DeepSeek：未配置（本地模型失败时无法兜底）"
+            : "DeepSeek：已配置（本地模型出题/答题失败时兜底）");
         _catalog = new StateCatalog(settings, settingsStore);
 
         _processes = new WindowsProcessInventory();
@@ -103,7 +106,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _resourceMonitor = new WindowsResourceMonitor(log);
         _reclaimer = new ResourceReclaimer(_processes, services.Store, () => Settings, log, _adapter);
         _proactive = new ProactiveSuggestionService(_autostart, _processes);
-        _learning = new LearningAssistant(services.Llm, services.DeepSeek);
+        _learning = new LearningAssistant(services.Llm, services.DeepSeek, log);
         _quizKnowledge = new QuizKnowledgeService(services.Llm, log, fallback: services.DeepSeek);
 
         _vpn = new VpnService(
@@ -362,6 +365,25 @@ public sealed class ButlerRuntime : IAsyncDisposable
             }
         }
 
+        // 手动让 AI 出题（不依赖题库，用于测试/兜底）。
+        if (text.Contains("ai出题", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("AI出题", StringComparison.Ordinal)
+            || text.Contains("模型出题", StringComparison.Ordinal))
+        {
+            AddChat("Butler", "正在让模型出一道题（可能要几十秒）…");
+            var aiQuiz = await _learning.GenerateQuizAsync(_lastTitle, ct);
+            if (aiQuiz is null)
+            {
+                return RuleReply("本地模型和 DeepSeek 都没生成出有效题目，稍后再试，或先导入课程资料：「出题 <网址>」。");
+            }
+
+            _pendingQuiz = aiQuiz;
+            _pendingKnowledgeQuestion = null;
+            var aiSource = _learning.LastQuizSource == "strong" ? "DeepSeek" : ModelLabel();
+            return new ChatReply(
+                $"{FormatQuiz(aiQuiz)}\n\n（题目由 {aiSource} 生成）");
+        }
+
         if (text.Contains("题库", StringComparison.Ordinal) && !text.Contains("出题", StringComparison.Ordinal))
             return RuleReply(_quizKnowledge.Summary());
 
@@ -580,12 +602,12 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 var known = await _quizKnowledge.PickForContextAsync(_lastTitle, CancellationToken.None);
                 if (known is null)
                 {
-                    AddChat("Butler", $"题库没有匹配的题，正在让 {ModelLabel()} 出一道（可能要几十秒）…");
+                    AddChat("Butler", $"题库没有匹配的题，正在让本地模型出一道（无效会自动改用 DeepSeek，可能要几十秒）…");
                     var generated = await _learning.GenerateQuizAsync(_lastTitle, CancellationToken.None);
                     if (generated is null)
                     {
                         AddChat("Butler",
-                            "模型这次没生成出合格题目（没识别出学科主题、内容不足或拒答）。\n\n" +
+                            "本地模型和 DeepSeek 都没生成出合格题目（内容不足或拒答）。\n\n" +
                             "建议把课程资料导入题库：「出题 <网址>」。\n\n" +
                             "（来源：Butler 规则）");
                         return true;
@@ -593,8 +615,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
                     _pendingQuiz = generated;
                     _pendingKnowledgeQuestion = null;
+                    var generatedBy = _learning.LastQuizSource == "strong" ? "DeepSeek" : ModelLabel();
                     AddChat("Butler",
-                        $"{FormatQuiz(generated)}\n\n（题目由 {ModelLabel()} 生成）");
+                        $"{FormatQuiz(generated)}\n\n（题目由 {generatedBy} 生成）");
                     return true;
                 }
 

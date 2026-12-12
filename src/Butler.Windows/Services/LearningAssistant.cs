@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Butler.Core.Abstractions;
+using Butler.Windows.Infrastructure;
 
 namespace Butler.Windows.Services;
 
@@ -33,16 +34,18 @@ public sealed class LearningAssistant
 
     private readonly ILLMProvider _llm;
     private readonly ILLMProvider? _strongLlm;
+    private readonly IAppLog? _log;
     private ForegroundCategory _category = ForegroundCategory.Unknown;
     private DateTimeOffset _categorySince;
     private DateTimeOffset _lastStuckAt = DateTimeOffset.MinValue;
     private bool _stuckRaised;
     private string _title = string.Empty;
 
-    public LearningAssistant(ILLMProvider llm, ILLMProvider? strongLlm = null)
+    public LearningAssistant(ILLMProvider llm, ILLMProvider? strongLlm = null, IAppLog? log = null)
     {
         _llm = llm;
         _strongLlm = strongLlm;
+        _log = log;
     }
 
     public IReadOnlyList<LearningEvent> Observe(
@@ -126,8 +129,14 @@ public sealed class LearningAssistant
         return "先把已知条件列出来，写一个最笨的暴力解跑通，再观察哪些步骤在重复——优化的入口通常就在那里。";
     }
 
+    public bool IsGeneratingQuiz { get; private set; }
+
+    /// <summary>最近一次出题来源：local / strong；失败为 null。</summary>
+    public string? LastQuizSource { get; private set; }
+
     public async Task<Quiz?> GenerateQuizAsync(string windowTitle, CancellationToken ct = default)
     {
+        LastQuizSource = null;
         var user = string.IsNullOrWhiteSpace(windowTitle)
             ? "用户刚看完一段学习视频，出 1 道基础自测题考考他。"
             : $"用户刚看完视频：{windowTitle}。出 1 道基础自测题（4 个选项，答案唯一）。";
@@ -140,17 +149,43 @@ public sealed class LearningAssistant
 
         var quiz = ParseQuiz(await SafeCompleteAsync(system, user, ct));
         if (quiz is not null)
+        {
+            LastQuizSource = "local";
             return quiz;
+        }
 
         // 本地模型生成了无效/水题时，用 DeepSeek 再试一次。
         if (_strongLlm is not null)
         {
+            _log?.Info($"本地模型出题无效，改用 DeepSeek 重试（标题：{windowTitle}）");
             try
             {
-                return ParseQuiz(await _strongLlm.CompleteAsync(system, user, ct));
+                quiz = ParseQuiz(await _strongLlm.CompleteAsync(system, user, ct));
+                if (quiz is not null)
+                {
+                    LastQuizSource = "strong";
+                    return quiz;
+                }
+
+                // 标题里没有学科关键词时 DeepSeek 会按约定返回 question:null；
+                // 这里再要一道通用计算机基础题兜底，避免完全失败。
+                const string genericSystem =
+                    "你是学习助手。只输出 json：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
+                    "\"answerIndex\":0,\"explanation\":\"...\"}。出 1 道计算机基础选择题" +
+                    "（数据结构、操作系统、网络、数据库任选），不要出播放器/浏览器/界面操作类题目。";
+                const string genericUser = "现在出一道计算机基础选择题，4 个选项，答案唯一。";
+                quiz = ParseQuiz(await _strongLlm.CompleteAsync(genericSystem, genericUser, ct));
+                if (quiz is not null)
+                {
+                    LastQuizSource = "strong";
+                    return quiz;
+                }
+
+                _log?.Warn("DeepSeek 两次出题都没有返回有效 JSON");
             }
-            catch
+            catch (Exception ex)
             {
+                _log?.Warn($"DeepSeek 出题失败：{ex.Message}");
                 return null;
             }
         }
@@ -162,6 +197,16 @@ public sealed class LearningAssistant
     {
         if (string.IsNullOrWhiteSpace(content))
             return null;
+
+        content = content.Trim();
+        if (content.StartsWith("```", StringComparison.Ordinal))
+            content = System.Text.RegularExpressions.Regex.Replace(
+                content, "^```[a-zA-Z]*\\s*|```$", string.Empty).Trim();
+
+        var start = content.IndexOf('{');
+        var end = content.LastIndexOf('}');
+        if (start >= 0 && end > start)
+            content = content[start..(end + 1)];
 
         try
         {
