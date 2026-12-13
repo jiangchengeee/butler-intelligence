@@ -1464,6 +1464,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private const uint EsDisplayRequired = 0x00000002;
     private Thread? _mediaAwakeThread;
     private volatile bool _mediaWatching;
+    private DateTimeOffset _lastMediaSeenAt = DateTimeOffset.MinValue;
 
     /// <summary>看视频时阻止 Windows 关屏/睡眠（否则没有键鼠输入会被系统判定空闲）。</summary>
     private void UpdateMediaAwake()
@@ -1476,6 +1477,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 _mediaWatching = false;
                 return;
             }
+
+            _lastMediaSeenAt = DateTimeOffset.Now;
 
             if (_mediaAwakeThread is { IsAlive: true })
             {
@@ -1568,9 +1571,11 @@ public sealed class ButlerRuntime : IAsyncDisposable
             now, CurrentState.Id, "idle", string.Empty, null, (long)idle.TotalMilliseconds));
 
         // 看视频/直播时没有键鼠输入，但人是在的：不要关屏、不要休眠。
-        if (IsWatchingMedia())
+        // 除了当前前台判断，5 分钟内检测到过媒体也算（避免取前台瞬间误判导致黑屏）。
+        if (IsWatchingMedia()
+            || DateTimeOffset.Now - _lastMediaSeenAt < TimeSpan.FromMinutes(5))
         {
-            _log.Info($"已空闲 {idle.TotalMinutes:F0} 分钟，但检测到正在播放视频，跳过省电/休眠。");
+            _log.Info($"已空闲 {idle.TotalMinutes:F0} 分钟，但检测到正在/刚播放过视频，跳过省电/休眠。");
             return;
         }
 
@@ -1602,15 +1607,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _powerPlans.SetGuid(_previousPowerPlan);
 
         _segments.Reset();
-        StatePickerRequested?.Invoke();
-
-        RaiseSuggestion(new ButlerSuggestion(
-            ButlerSuggestionKind.Resume,
-            "欢迎回来",
-            $"刚才空闲了大约 {_lastIdleDuration.TotalMinutes:F0} 分钟，要进入什么状态？",
-            null,
-            0.8,
-            RiskLevel.Low));
+        _log.Info($"用户恢复活动（空闲约 {idle.TotalMinutes:F0} 分钟）。");
     }
 
     /// <summary>用户点“不再提醒”：持久化，重启后也不再弹同一条建议。</summary>
