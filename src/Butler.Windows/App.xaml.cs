@@ -111,10 +111,15 @@ public partial class App : System.Windows.Application
             _runtime.StateChanged += _ => _tray?.RefreshStates();
 
             _window.Show();
-            if (background || _settings.StartMinimized)
+            if (_settings.StartMinimized)
             {
-                // 最小化到任务栏而不是隐藏：托盘和任务栏都有入口，点一下就能打开。
+                // 只有用户明确勾了「启动时最小化」才收进任务栏。
                 _window.WindowState = System.Windows.WindowState.Minimized;
+            }
+            else
+            {
+                // 开机自启（--background）也把悬浮窗正常显示出来。
+                _window.Activate();
             }
 
             _log.Info($"界面已就绪（{(background ? "后台" : "前台")}启动）");
