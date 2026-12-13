@@ -113,8 +113,18 @@ public sealed class QuizKnowledgeService
                 var index = ParseSourceIndex(raw);
                 if (index is >= 0 && index < sources.Count)
                 {
-                    lock (_gate)
-                        picked = PickFrom(sources[index.Value].Questions.ToList());
+                    var pool = sources[index.Value].Questions.ToList();
+                    var subtopics = SubtopicsFor(key);
+                    if (subtopics.Count > 0)
+                    {
+                        pool = pool.Where(q => ContainsSubtopic(q, subtopics)).ToList();
+                    }
+
+                    if (pool.Count > 0)
+                    {
+                        lock (_gate)
+                            picked = PickFrom(pool);
+                    }
                 }
             }
             catch (Exception ex)
@@ -231,7 +241,32 @@ public sealed class QuizKnowledgeService
         !string.IsNullOrWhiteSpace(title)
         && TopicKeywords.Any(t => title.Contains(t, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>按当前学习内容的主题挑题：优先错过的、再优先没问过的，并避开 10 分钟内刚问过的。</summary>
+    private static readonly string[] Subtopics =
+    {
+        "多态", "继承", "析构", "构造", "虚函数", "纯虚", "模板", "STL", "智能指针",
+        "指针", "引用", "重载", "运算符", "友元", "命名空间", "拷贝", "移动", "异常",
+        "索引", "事务", "MVCC", "存储引擎", "B+树", "优化", "锁", "日志",
+        "持久化", "缓存", "集群", "主从", "哨兵", "淘汰",
+        "握手", "挥手", "TCP", "HTTP", "HTTPS", "UDP", "DNS", "拥塞",
+        "进程", "线程", "调度", "文件系统", "死锁", "分页",
+        "排序", "二分", "动态规划", "链表", "哈希"
+    };
+
+    private static List<string> SubtopicsFor(string? contextTitle) =>
+        Subtopics
+            .Where(t => !string.IsNullOrWhiteSpace(contextTitle)
+                        && contextTitle.Contains(t, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+    private static bool ContainsSubtopic(KnowledgeQuestion question, IReadOnlyList<string> subtopics)
+    {
+        var text = question.Question + " "
+                   + string.Join(" ", question.Options) + " "
+                   + question.Explanation;
+        return subtopics.Any(t => text.Contains(t, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>按当前学习内容的主题挑题：优先错过的、再优先没问过的，并避开 12 小时内刚问过的。</summary>
     public KnowledgeQuestion? PickForContext(string? contextTitle)
     {
         lock (_gate)
@@ -260,7 +295,18 @@ public sealed class QuizKnowledgeService
 
             all = matched;
 
-            return PickFrom(all.Select(x => x.Question).ToList());
+            var questions = all.Select(x => x.Question).ToList();
+            var subtopics = SubtopicsFor(contextTitle);
+            if (subtopics.Count > 0)
+            {
+                // 正在学「多态」就不要拿「值传递/指针」的题凑数；
+                // 题库里没有对应小节就返回 null，让上层按标题现场生成。
+                questions = questions.Where(q => ContainsSubtopic(q, subtopics)).ToList();
+                if (questions.Count == 0)
+                    return null;
+            }
+
+            return PickFrom(questions);
         }
     }
 

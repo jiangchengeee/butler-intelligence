@@ -89,6 +89,31 @@ public class QuizKnowledgeServiceTests
     }
 
     [Fact]
+    public void DifferentSubtopic_DoesNotPickUnrelatedQuestion()
+    {
+        var path = CreateBank(("C++面试题 | 小林coding", "关于值传递、指针传递和引用传递的区别"));
+
+        var service = new QuizKnowledgeService(
+            new NullLLMProvider(), NullAppLog.Instance, path);
+
+        // 学「多态」时，题库只有指针题，应返回 null（交给模型按标题现出），而不是拿指针题凑数。
+        Assert.Null(service.PickForContext("C++ 多态 - 哔哩哔哩"));
+    }
+
+    [Fact]
+    public void MatchingSubtopic_PicksRelevantQuestion()
+    {
+        var path = CreateBank(("C++面试题 | 小林coding", "关于值传递、指针传递和引用传递的区别"));
+
+        var service = new QuizKnowledgeService(
+            new NullLLMProvider(), NullAppLog.Instance, path);
+
+        var question = service.PickForContext("C++ 指针与引用 - 哔哩哔哩");
+        Assert.NotNull(question);
+        Assert.Contains("指针", question!.Question);
+    }
+
+    [Fact]
     public async Task UnknownTitle_UsesModelToMatchSource()
     {
         var path = CreateBank(

@@ -183,6 +183,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         var ct = _cts.Token;
         _lastSuggestionAt = DateTimeOffset.Now;
+        _lastAutoQuizAt = DateTimeOffset.Now;
         _loops = new LoopScheduler(_log);
         _loops.Add("foreground", token => RunLoopAsync("foreground",
             TimeSpan.FromSeconds(Math.Max(2, Settings.ForegroundPollSeconds)), ForegroundTickAsync, token));
@@ -770,6 +771,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
                    + (skipped > 0 ? $"，跳过 {skipped} 个高风险动作（需要单独确认）。" : "。");
         AddChat("Butler", text);
         StateChanged?.Invoke(state);
+
+        // 刚进入学习状态时先计时，看完一节再出题，避免一打开就弹题。
+        if (state.Id == "study")
+            _lastAutoQuizAt = DateTimeOffset.Now;
 
         await Task.CompletedTask;
         return true;
