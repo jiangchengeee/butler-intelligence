@@ -210,7 +210,7 @@ public sealed class QuizKnowledgeService
     {
         "C++", "Java", "Golang", "Go语言", "Python", "MySQL", "Redis", "数据库", "SQL",
         "PostgreSQL", "Oracle", "MongoDB", "网络", "HTTP", "TCP",
-        "操作系统", "Linux", "Agent", "RAG", "LLM", "大模型", "算法", "数据结构", "测试", "前端"
+        "操作系统", "Linux", "Ubuntu", "WSL", "Agent", "RAG", "LLM", "大模型", "算法", "数据结构", "测试", "前端"
     };
 
     private static readonly string[] MetaMarkers =

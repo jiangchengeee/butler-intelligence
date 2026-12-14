@@ -71,6 +71,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private KnowledgeQuestion? _preparedKnowledgeQuestion;
     private string? _preparedSource;
     private DateTimeOffset _preparedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _quizCardAt = DateTimeOffset.MinValue;
     private bool _preparingQuiz;
     private KnowledgeQuestion? _pendingKnowledgeQuestion;
     private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
@@ -155,6 +156,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
     public event Action<SystemSnapshot>? SnapshotUpdated;
     public event Action<StateDefinition>? StateChanged;
     public event Action<ButlerSuggestion>? SuggestionRaised;
+
+    /// <summary>建议卡片超时未处理（比如出题卡片 15 分钟没管），要求界面收起。</summary>
+    public event Action? SuggestionExpired;
     public event Action<ChatMessage>? ChatMessageAdded;
     public event Action<VpnStatus>? VpnStatusUpdated;
     public event Action? StatePickerRequested;
@@ -644,6 +648,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                     _preparedQuiz = null;
                     _preparedKnowledgeQuestion = null;
                     _preparedSource = null;
+                    _quizCardAt = DateTimeOffset.MinValue;
                     _pendingQuiz = prepared;
                     _pendingQuizAt = DateTimeOffset.Now;
                     _pendingKnowledgeQuestion = preparedKnowledge;
@@ -969,6 +974,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _ = PrepareAutoQuizAsync(now, info.WindowTitle, force: false);
         }
 
+        // 出题卡片 15 分钟没处理就自动收起，并作废预生成的题目。
+        CheckQuizCardExpiry(now);
+
         // 看视频时阻止关屏/睡眠。
         UpdateMediaAwake();
 
@@ -989,7 +997,26 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private async Task IdleTickAsync(CancellationToken ct)
     {
         _idleWatcher.Tick(_idleDetector.GetIdleDuration());
+
+        // 出题卡片到期也在这里检查：Butler 自己在前台时前台循环会提前返回，靠这个兜底。
+        CheckQuizCardExpiry(DateTimeOffset.Now);
+
         await Task.CompletedTask;
+    }
+
+    private void CheckQuizCardExpiry(DateTimeOffset now)
+    {
+        if (_quizCardAt == DateTimeOffset.MinValue)
+            return;
+        if (now - _quizCardAt < TimeSpan.FromMinutes(Math.Max(1, Settings.QuizCardMinutes)))
+            return;
+
+        _quizCardAt = DateTimeOffset.MinValue;
+        _preparedQuiz = null;
+        _preparedKnowledgeQuestion = null;
+        _preparedSource = null;
+        SuggestionExpired?.Invoke();
+        _log.Info($"出题卡片 {Settings.QuizCardMinutes} 分钟未处理，已自动收起。");
     }
 
     private async Task SuggestionTickAsync(CancellationToken ct)
@@ -1413,6 +1440,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _preparedSource = source;
             _preparedAt = now;
             _lastAutoQuizAt = now;
+            _quizCardAt = now;
 
             RaiseSuggestion(new ButlerSuggestion(
                 ButlerSuggestionKind.LearningQuiz,
@@ -1618,6 +1646,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _preparedQuiz = null;
             _preparedKnowledgeQuestion = null;
             _preparedSource = null;
+            _quizCardAt = DateTimeOffset.MinValue;
         }
 
         var key = SuggestionKey(suggestion);

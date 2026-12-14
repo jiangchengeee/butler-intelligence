@@ -56,6 +56,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _runtime.SnapshotUpdated += OnSnapshot;
         _runtime.StateChanged += OnStateChanged;
         _runtime.SuggestionRaised += OnSuggestion;
+        _runtime.SuggestionExpired += () => Post(() =>
+        {
+            if (_pendingSuggestion?.Kind == ButlerSuggestionKind.LearningQuiz)
+                ClearSuggestion();
+        });
         _runtime.VpnStatusUpdated += _ => Raise(nameof(VpnText));
         _runtime.LocalModelStatusChanged += () => _dispatcher.Invoke(() =>
         {

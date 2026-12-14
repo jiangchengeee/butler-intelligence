@@ -84,6 +84,9 @@ public sealed class AppSettings
     /// <summary>用户声明的当前学习主题（如「C++ 继承」），用于题库匹配兜底。</summary>
     public string StudyTopic { get; set; } = string.Empty;
 
+    /// <summary>出题卡片多少分钟没人点就自动收起；默认 15。</summary>
+    public int QuizCardMinutes { get; set; } = 15;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

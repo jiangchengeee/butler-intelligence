@@ -160,10 +160,30 @@ public partial class App : System.Windows.Application
 
     private void OnSuggestionRaised(ButlerSuggestion suggestion)
     {
-        if (_window is { IsVisible: true })
-            return;
+        void Handle()
+        {
+            var minimized = _window is null
+                            || !_window.IsVisible
+                            || _window.WindowState == System.Windows.WindowState.Minimized;
 
-        _tray?.ShowBalloon(suggestion.Title, suggestion.Description);
+            if (!minimized)
+                return;
+
+            // 出题这种需要点的提醒：把悬浮窗弹出来，再发一个托盘气泡。
+            if (suggestion.Kind == ButlerSuggestionKind.LearningQuiz)
+            {
+                ShowWindow();
+                _window?.Activate();
+            }
+
+            _tray?.ShowBalloon(suggestion.Title, suggestion.Description);
+        }
+
+        // 建议事件来自后台线程，窗口操作必须回到 UI 线程。
+        if (Dispatcher.CheckAccess())
+            Handle();
+        else
+            Dispatcher.BeginInvoke(Handle);
     }
 
     private async void ExitApplication()
