@@ -1833,26 +1833,34 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private string QuizPromptContext(string? title)
     {
-        var parts = new List<string>();
+        var clean = string.Empty;
         if (!string.IsNullOrWhiteSpace(title))
         {
-            var clean = Regex.Replace(
+            clean = Regex.Replace(
                 title,
                 @"\s*[-–—_]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$",
                 string.Empty,
                 RegexOptions.IgnoreCase).Trim();
-            if (clean.Length > 0)
-                parts.Add(clean);
         }
 
+        // 标题能看出学科时以标题为准（例如正在看 Linux 课）；
+        // 「学习主题」只在标题看不出主题时兜底，不能反过来把 C++ 主题套到 Linux 视频上。
+        if (QuizKnowledgeService.HasKnownTopic(clean))
+            return clean;
+
         if (!string.IsNullOrWhiteSpace(Settings.StudyTopic))
-            parts.Add($"学习主题：{Settings.StudyTopic}");
-        return string.Join("；", parts);
+            return string.IsNullOrWhiteSpace(clean)
+                ? Settings.StudyTopic
+                : $"{clean}；学习主题：{Settings.StudyTopic}";
+
+        return clean;
     }
 
     private string QuizContext(string? title)
     {
-        // 用户声明的学习主题优先，避免窗口标题里偶然出现的“测试”等词把题目带偏。
+        if (QuizKnowledgeService.HasKnownTopic(title))
+            return title!;
+
         if (!string.IsNullOrWhiteSpace(Settings.StudyTopic))
             return Settings.StudyTopic;
 
