@@ -12,6 +12,18 @@ using Butler.Windows.Services;
 
 namespace Butler.Windows.ViewModels;
 
+public sealed class QuizChoiceItem
+{
+    public QuizChoiceItem(int index, string text)
+    {
+        Index = index;
+        Text = text;
+    }
+
+    public int Index { get; }
+    public string Text { get; }
+}
+
 public sealed class ChatMessageItem
 {
     public ChatMessageItem(string text, bool isUser, DateTimeOffset at)
@@ -410,6 +422,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             var reply = await _runtime.AskAsync(text);
             AddMessage("Butler", reply.Text);
+            RefreshQuiz();
             if (reply.Suggestion is not null)
                 ShowSuggestion(reply.Suggestion);
         }
@@ -538,7 +551,34 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         ChatMessages.Add(new ChatMessageItem(message.Text, message.IsUser, message.At));
         TrimChat();
+        RefreshQuiz();
     });
+
+    public ObservableCollection<QuizChoiceItem> QuizChoices { get; } = new();
+
+    public bool QuizVisible => _runtime.PendingQuiz is not null;
+
+    public string QuizQuestion => _runtime.PendingQuiz?.Question ?? string.Empty;
+
+    public void RefreshQuiz()
+    {
+        var quiz = _runtime.PendingQuiz;
+        QuizChoices.Clear();
+        if (quiz is not null)
+        {
+            for (var i = 0; i < quiz.Options.Count; i++)
+                QuizChoices.Add(new QuizChoiceItem(i, $"{(char)('A' + i)}. {quiz.Options[i]}"));
+        }
+
+        Raise(nameof(QuizVisible));
+        Raise(nameof(QuizQuestion));
+    }
+
+    public void AnswerQuiz(int index)
+    {
+        _runtime.AnswerPendingQuiz(index);
+        RefreshQuiz();
+    }
 
     private void OnSnapshot(SystemSnapshot snapshot) => Post(() =>
     {

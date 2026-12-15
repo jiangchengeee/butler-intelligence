@@ -66,6 +66,15 @@ public partial class MainWindow : Window
             vm.AutoMinimizeUi = !vm.AutoMinimizeUi;
     }
 
+    private void OnAnswerQuiz(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm)
+            return;
+
+        if ((sender as System.Windows.FrameworkElement)?.Tag is int index)
+            vm.AnswerQuiz(index);
+    }
+
     private async void OnSetupLocalModel(object sender, RoutedEventArgs e)
     {
         if (DataContext is MainViewModel vm)

@@ -1941,6 +1941,33 @@ public sealed class ButlerRuntime : IAsyncDisposable
         return title ?? string.Empty;
     }
 
+    public Quiz? PendingQuiz => _pendingQuiz;
+
+    /// <summary>界面点选项作答（替代输入 1/2/3/4）。</summary>
+    public void AnswerPendingQuiz(int index)
+    {
+        var quiz = _pendingQuiz;
+        if (quiz is null)
+        {
+            AddChat("Butler", "现在没有待答的题。\n\n（来源：Butler 规则）");
+            return;
+        }
+
+        if (index < 0 || index >= quiz.Options.Count)
+            return;
+
+        var knowledge = _pendingKnowledgeQuestion;
+        _pendingQuiz = null;
+        _pendingKnowledgeQuestion = null;
+        _explainAsked = false;
+        _lastAutoQuizAt = DateTimeOffset.Now;
+
+        if (knowledge is not null)
+            _quizKnowledge.RecordResult(knowledge, index == quiz.AnswerIndex);
+
+        AddChat("Butler", GradeQuiz(quiz, index).Text);
+    }
+
     private static Quiz ToQuiz(KnowledgeQuestion question) =>
         new(question.Question, question.Options, question.AnswerIndex, question.Explanation);
 

@@ -410,6 +410,29 @@
                                     </ItemsControl>
                                 </ScrollViewer>
 
+                                <Border Margin="0,8,0,0" Padding="10,8" CornerRadius="10"
+                                        Background="#FF2E2E44" BorderBrush="#557C5CFF" BorderThickness="1"
+                                        Visibility="{Binding QuizVisible, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding QuizQuestion}"
+                                                   Foreground="{StaticResource TextBrush}" FontSize="12"
+                                                   FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <ItemsControl ItemsSource="{Binding QuizChoices}" Margin="0,6,0,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Style="{StaticResource FlatButton}"
+                                                            Margin="0,3,0,0" Padding="8,6"
+                                                            HorizontalContentAlignment="Left"
+                                                            Tag="{Binding Index}" Click="OnAnswerQuiz">
+                                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap"
+                                                                   Foreground="{StaticResource TextBrush}" FontSize="11.5" />
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
                                 <Grid Margin="0,8,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
