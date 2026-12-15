@@ -93,7 +93,9 @@ function Ask-DeepSeek([string]$title, [string]$text, [int]$count) {
            "只输出 json 数组，格式：" +
            "[{`"question`":`"题干`",`"options`":[`"A选项`",`"B选项`",`"C选项`",`"D选项`"]," +
            "`"answerIndex`":0,`"explanation`":`"解析`"}]。" +
-           "每题 4 个选项、答案唯一；不要出浏览器/播放器/界面操作类题目。"
+           "每题 4 个选项、答案唯一；不要出浏览器/播放器/界面操作类题目；" +
+           "不要出关于资料/书本/目录/章节/阅读方式/课程宣传的问题；" +
+           "如果正文只是介绍、目录或广告，直接输出 []。"
     $usr = "资料标题：$title`n请出 $count 道题，覆盖核心知识点。`n`n资料正文：`n$text"
     $body = @{
         model = $Model

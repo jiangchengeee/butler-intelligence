@@ -391,6 +391,12 @@ public sealed class QuizKnowledgeService
         foreach (var link in links)
         {
             ct.ThrowIfCancellationRequested();
+
+            // 目录页/介绍页/宣传页不出题（首页、xx/ 这类 section index）。
+            var linkPath = link.AbsolutePath;
+            if (linkPath == "/" || linkPath.EndsWith("/", StringComparison.Ordinal))
+                continue;
+
             progress?.Invoke($"({pages + 1}/{links.Count}) 抓取 {link.Host}{link.AbsolutePath}…");
 
             var page = await FetchPageAsync(http, link, ct);
@@ -402,7 +408,9 @@ public sealed class QuizKnowledgeService
                 "只输出 json 数组，格式：" +
                 "[{\"question\":\"题干\",\"options\":[\"A选项\",\"B选项\",\"C选项\",\"D选项\"]," +
                 "\"answerIndex\":0,\"explanation\":\"解析\"}]。" +
-                "每题 4 个选项、答案唯一；不要出浏览器/播放器/界面操作类题目。";
+                "每题 4 个选项、答案唯一；不要出浏览器/播放器/界面操作类题目；" +
+                "不要出关于资料/书本/目录/章节/课程宣传/阅读方式的问题；" +
+                "如果正文只是介绍、目录、广告或课程宣传，直接输出 []。";
             var user = $"资料标题：{page.Value.Title}\n请出 3 道题，覆盖核心知识点。\n\n资料正文：\n"
                        + page.Value.Text[..Math.Min(page.Value.Text.Length, MaxContentChars)];
 
@@ -565,7 +573,9 @@ public sealed class QuizKnowledgeService
             "只输出 JSON 数组，不要 markdown 代码块，格式：" +
             "[{\"question\":\"题干\",\"options\":[\"A选项\",\"B选项\",\"C选项\",\"D选项\"]," +
             "\"answerIndex\":0,\"explanation\":\"解析\"}]。" +
-            "每题 4 个选项、答案唯一、answerIndex 是 0-3；解析要说明为什么。";
+            "每题 4 个选项、答案唯一、answerIndex 是 0-3；解析要说明为什么；" +
+            "不要出关于资料/书本/目录/章节/课程宣传/阅读方式的问题；" +
+            "如果正文只是介绍、目录、广告或课程宣传，直接输出 []。";
 
         var user = $"资料标题：{title}\n请出 {count} 道题，覆盖资料里的核心知识点。\n\n资料正文：\n"
                    + content[..Math.Min(content.Length, MaxContentChars)];

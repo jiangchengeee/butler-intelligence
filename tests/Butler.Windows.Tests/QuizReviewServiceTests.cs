@@ -13,6 +13,8 @@ public class QuizReviewServiceTests
     [InlineData("这个训练营怎么报名？")]
     [InlineData("下列目录中哪一章讲索引？")]
     [InlineData("观看课程时如何确认当前是哪门课？")]
+    [InlineData("关于《图解MySQL》的内容特点，以下描述正确的是？")]
+    [InlineData("这本图解MySQL只包含基础篇内容吗？")]
     public void MetaQuestion_IsRejected(string question)
     {
         Assert.False(QuizReviewService.IsAcceptable(Q(question)));

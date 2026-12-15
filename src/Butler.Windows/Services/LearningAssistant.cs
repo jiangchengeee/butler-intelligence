@@ -147,7 +147,7 @@ public sealed class LearningAssistant
         const string system =
             "你是学习助手。只输出 JSON：{\"question\":\"...\",\"options\":[\"A\",\"B\",\"C\",\"D\"]," +
             "\"answerIndex\":0,\"explanation\":\"...\"}。题目必须与给定学习内容直接相关，" +
-            "绝对不要出关于浏览器、播放器、标签页、刷新页面、界面操作这类水题。" +
+            "绝对不要出关于浏览器、播放器、标签页、刷新页面、界面操作、资料本身、目录、章节、阅读方式这类水题。" +
             "如果判断不出学科内容，输出 {\"question\":null}。";
 
         var quiz = ParseQuiz(await SafeCompleteAsync(system, user, ct));
