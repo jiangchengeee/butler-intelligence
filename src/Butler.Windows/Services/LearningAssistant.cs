@@ -222,7 +222,13 @@ public sealed class LearningAssistant
                 && options.Count >= 2
                 && !QuizKnowledgeService.IsMetaQuestion(question + " " + string.Join(" ", options)))
             {
-                return new Quiz(question.Trim(), options, answer, explanation);
+                var reviewed = new Quiz(question.Trim(), options, answer, explanation);
+                if (!QuizReviewService.IsAcceptable(
+                        new KnowledgeQuestion(reviewed.Question, reviewed.Options,
+                            reviewed.AnswerIndex, reviewed.Explanation)))
+                    return null;
+
+                return reviewed;
             }
         }
         catch

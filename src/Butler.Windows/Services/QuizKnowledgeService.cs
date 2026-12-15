@@ -643,7 +643,11 @@ public sealed class QuizKnowledgeService
                     ? e.GetString()
                     : null;
 
-                result.Add(new KnowledgeQuestion(question.Trim(), options, answer, explanation));
+                var reviewed = new KnowledgeQuestion(question.Trim(), options, answer, explanation);
+                if (!QuizReviewService.IsAcceptable(reviewed))
+                    continue;
+
+                result.Add(reviewed);
                 if (result.Count >= count)
                     break;
             }
@@ -688,6 +692,9 @@ public sealed class QuizKnowledgeService
         return count >= 3;
     }
 
+    private static bool IsAcceptableQuestion(KnowledgeQuestion question) =>
+        !IsMojibake(question.Question) && QuizReviewService.IsAcceptable(question);
+
     private void Load()
     {
         try
@@ -698,14 +705,22 @@ public sealed class QuizKnowledgeService
             var sources = JsonSerializer.Deserialize<List<KnowledgeSource>>(File.ReadAllText(_path));
             if (sources is not null)
             {
+                var before = sources.Sum(s => s.Questions.Count);
                 _sources.AddRange(sources
                     .Select(s => s with
                     {
                         Questions = s.Questions
-                            .Where(q => !IsMojibake(q.Question))
+                            .Where(IsAcceptableQuestion)
                             .ToList()
                     })
                     .Where(s => s.Questions.Count > 0));
+
+                var after = _sources.Sum(s => s.Questions.Count);
+                if (after < before)
+                    _log.Info($"题库审核：加载时过滤掉 {before - after} 道不合格题目。");
+
+                if (after < before)
+                    Save();
             }
         }
         catch (Exception ex)
