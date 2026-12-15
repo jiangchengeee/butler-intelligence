@@ -814,10 +814,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
         var message = await _vpn.SelectFastestAsync();
         if (!_vpn.Status.Enabled)
         {
-            // 用户主动要节点 → 顺手把 VPN 打开，并标记为手动：不自动关。
-            _vpnPolicy.MarkManualToggle(true);
+            // 用户要节点 → 顺手把 VPN 打开；按需模式，离开外网 5 分钟后会自动关。
             await _vpn.SetEnabledAsync(true);
-            message += "\nVPN 已同时开启（手动模式，不会自动关；说「关 VPN」或托盘关闭）。";
+            _vpnPolicy.NoteAutoGrace();
+            message += "\nVPN 已同时开启（按需模式：离开外网 5 分钟后会自动关闭）。";
         }
 
         AddChat("系统", message);

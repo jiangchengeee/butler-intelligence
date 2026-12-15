@@ -312,7 +312,10 @@ public sealed class ClashVpnController : IVpnController, IDisposable
     private static readonly string[] NonNodeMarkers =
     {
         "剩余流量", "套餐到期", "到期", "流量", "订阅", "官网", "客服", "重置", "过期",
-        "Traffic", "Expire", "剩余"
+        "Traffic", "Expire", "剩余",
+        // 这些是 Clash 的策略组，不是可测速的实体节点。
+        "自动选择", "故障转移", "负载均衡", "节点选择", "手动选择", "自动切换",
+        "Fallback", "LoadBalance", "URLTest"
     };
 
     public static bool IsRealNode(string? name) =>

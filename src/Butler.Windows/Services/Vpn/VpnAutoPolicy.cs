@@ -227,6 +227,14 @@ public sealed class VpnAutoPolicy
         new("网页无法打开|无法打开此页面|隐私设置错误", RegexOptions.IgnoreCase)
     };
 
+    /// <summary>用户主动切节点/开 VPN 后给一段按需宽限：离开外网满 VpnIdleDisableMinutes 再自动关。</summary>
+    public void NoteAutoGrace()
+    {
+        _lastForeignSeen = DateTimeOffset.Now;
+        _autoEnabled = true;
+        _manualOverride = false;
+    }
+
     /// <summary>用户明确说“打开 Google / 看 YouTube”时先开 VPN，再打开网页。</summary>
     public async Task EnsureForTextAsync(string text, CancellationToken ct = default)
     {
