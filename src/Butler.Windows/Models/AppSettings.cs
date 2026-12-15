@@ -87,6 +87,12 @@ public sealed class AppSettings
     /// <summary>出题卡片多少分钟没人点就自动收起；默认 15。</summary>
     public int QuizCardMinutes { get; set; } = 15;
 
+    /// <summary>出题后多少分钟没作答就弹卡片问要不要看解析；默认 10。</summary>
+    public int QuizExplainMinutes { get; set; } = 10;
+
+    /// <summary>出题后多少分钟仍无任何操作就放弃这道题并重置出题计时；默认 15。</summary>
+    public int QuizPendingMinutes { get; set; } = 15;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

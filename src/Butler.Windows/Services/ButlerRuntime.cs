@@ -72,6 +72,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private string? _preparedSource;
     private DateTimeOffset _preparedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _quizCardAt = DateTimeOffset.MinValue;
+    private bool _explainAsked;
     private bool _preparingQuiz;
     private KnowledgeQuestion? _pendingKnowledgeQuestion;
     private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
@@ -305,6 +306,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
                     var knowledgeQuestion = _pendingKnowledgeQuestion;
                     _pendingQuiz = null;
                     _pendingKnowledgeQuestion = null;
+                    _explainAsked = false;
+                    _lastAutoQuizAt = DateTimeOffset.Now;
                     if (knowledgeQuestion is not null)
                         _quizKnowledge.RecordResult(knowledgeQuestion, choice.Value == quiz.AnswerIndex);
                     return GradeQuiz(quiz, choice.Value);
@@ -314,6 +317,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
             {
                 var quiz = _pendingQuiz;
                 _pendingQuiz = null;
+                _explainAsked = false;
+                _lastAutoQuizAt = DateTimeOffset.Now;
                 return GradeQuiz(quiz, null);
             }
         }
@@ -634,6 +639,28 @@ public sealed class ButlerRuntime : IAsyncDisposable
             case ButlerSuggestionKind.LearningHint:
                 var hint = await _learning.GenerateHintAsync(suggestion.Payload ?? _lastTitle);
                 AddChat("Butler", hint);
+                return true;
+
+            case ButlerSuggestionKind.QuizExplain:
+                if (_pendingQuiz is null)
+                {
+                    AddChat("Butler", "现在没有待答的题。\n\n（来源：Butler 规则）");
+                    return true;
+                }
+
+                var explained = _pendingQuiz;
+                _pendingQuiz = null;
+                _pendingKnowledgeQuestion = null;
+                _explainAsked = false;
+                _lastAutoQuizAt = DateTimeOffset.Now;
+
+                var answerLine = explained.IsMultipleChoice
+                                 && explained.AnswerIndex is { } idx
+                                 && idx >= 0 && idx < explained.Options.Count
+                    ? $"正确答案是 {idx + 1}. {explained.Options[idx]}"
+                    : "参考答案";
+                AddChat("Butler",
+                    $"{answerLine}\n\n解析：{explained.Explanation ?? "（无解析）"}\n\n（来源：Butler 规则）");
                 return true;
 
             case ButlerSuggestionKind.LearningQuiz:
@@ -1000,6 +1027,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         // 出题卡片到期也在这里检查：Butler 自己在前台时前台循环会提前返回，靠这个兜底。
         CheckQuizCardExpiry(DateTimeOffset.Now);
+        CheckPendingQuiz(DateTimeOffset.Now);
 
         await Task.CompletedTask;
     }
@@ -1015,8 +1043,46 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _preparedQuiz = null;
         _preparedKnowledgeQuestion = null;
         _preparedSource = null;
+        _lastAutoQuizAt = DateTimeOffset.Now;
         SuggestionExpired?.Invoke();
         _log.Info($"出题卡片 {Settings.QuizCardMinutes} 分钟未处理，已自动收起。");
+    }
+
+    /// <summary>待答题超过一段时间没回答：先问要不要看解析；15 分钟仍无操作就放弃并重置出题计时。</summary>
+    private void CheckPendingQuiz(DateTimeOffset now)
+    {
+        if (_pendingQuiz is null)
+        {
+            _explainAsked = false;
+            return;
+        }
+
+        var age = now - _pendingQuizAt;
+        if (!_explainAsked
+            && age >= TimeSpan.FromMinutes(Math.Max(1, Settings.QuizExplainMinutes)))
+        {
+            _explainAsked = true;
+            RaiseSuggestion(new ButlerSuggestion(
+                ButlerSuggestionKind.QuizExplain,
+                "这道题要不要看解析？",
+                "回复答案可以判分；点「看解析」直接看正确答案和解析。",
+                null,
+                0.7,
+                RiskLevel.Low));
+        }
+
+        if (age >= TimeSpan.FromMinutes(Math.Max(1, Settings.QuizPendingMinutes)))
+        {
+            _pendingQuiz = null;
+            _pendingKnowledgeQuestion = null;
+            _explainAsked = false;
+            _lastAutoQuizAt = now;
+            SuggestionExpired?.Invoke();
+            AddChat("Butler",
+                "这道题超过 " + Settings.QuizPendingMinutes + " 分钟没作答，先跳过了；过一会儿再出下一题。\n\n" +
+                "（来源：Butler 规则）");
+            _log.Info($"待答题 {Settings.QuizPendingMinutes} 分钟未作答，已跳过并重置出题计时。");
+        }
     }
 
     private async Task SuggestionTickAsync(CancellationToken ct)
@@ -1439,7 +1505,6 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _preparedKnowledgeQuestion = known;
             _preparedSource = source;
             _preparedAt = now;
-            _lastAutoQuizAt = now;
             _quizCardAt = now;
 
             RaiseSuggestion(new ButlerSuggestion(
@@ -1641,12 +1706,21 @@ public sealed class ButlerRuntime : IAsyncDisposable
     /// <summary>用户点“不再提醒”：持久化，重启后也不再弹同一条建议。</summary>
     public void DismissSuggestion(ButlerSuggestion suggestion)
     {
+        // 出题相关卡片只是本次收起，不写入“以后不再提醒”，否则以后永远不出题了。
         if (suggestion.Kind == ButlerSuggestionKind.LearningQuiz)
         {
             _preparedQuiz = null;
             _preparedKnowledgeQuestion = null;
             _preparedSource = null;
             _quizCardAt = DateTimeOffset.MinValue;
+            _lastAutoQuizAt = DateTimeOffset.Now;
+            return;
+        }
+
+        if (suggestion.Kind == ButlerSuggestionKind.QuizExplain)
+        {
+            _explainAsked = true;
+            return;
         }
 
         var key = SuggestionKey(suggestion);

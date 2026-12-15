@@ -58,7 +58,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _runtime.SuggestionRaised += OnSuggestion;
         _runtime.SuggestionExpired += () => Post(() =>
         {
-            if (_pendingSuggestion?.Kind == ButlerSuggestionKind.LearningQuiz)
+            if (_pendingSuggestion?.Kind is ButlerSuggestionKind.LearningQuiz or ButlerSuggestionKind.QuizExplain)
                 ClearSuggestion();
         });
         _runtime.VpnStatusUpdated += _ => Raise(nameof(VpnText));
@@ -390,6 +390,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ButlerSuggestionKind.SwitchState => "切换",
         ButlerSuggestionKind.AddState => "添加",
         ButlerSuggestionKind.LearningHint => "来个提示",
+        ButlerSuggestionKind.QuizExplain => "看解析",
         ButlerSuggestionKind.LearningQuiz => "出题",
         ButlerSuggestionKind.Resume => "选状态",
         _ => _pendingSuggestion?.Risk == Butler.Core.Policy.RiskLevel.High ? "确认执行" : "执行"

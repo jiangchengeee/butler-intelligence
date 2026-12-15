@@ -12,6 +12,7 @@ public enum ButlerSuggestionKind
     AddState,
     LearningHint,
     LearningQuiz,
+    QuizExplain,
     Resume
 }
 

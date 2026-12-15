@@ -169,8 +169,8 @@ public partial class App : System.Windows.Application
             if (!minimized)
                 return;
 
-            // 出题这种需要点的提醒：把悬浮窗弹出来，再发一个托盘气泡。
-            if (suggestion.Kind == ButlerSuggestionKind.LearningQuiz)
+            // 出题/看解析这种需要点的提醒：把悬浮窗弹出来，再发一个托盘气泡。
+            if (suggestion.Kind is ButlerSuggestionKind.LearningQuiz or ButlerSuggestionKind.QuizExplain)
             {
                 ShowWindow();
                 _window?.Activate();
