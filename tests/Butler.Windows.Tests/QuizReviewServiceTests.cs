@@ -24,6 +24,8 @@ public class QuizReviewServiceTests
     [InlineData("在 TCP 三次握手中，客户端发送的第二个报文段包含什么标志位？")]
     [InlineData("关于值传递、指针传递和引用传递，下列说法正确的是？")]
     [InlineData("InnoDB 的 B+ 树索引为什么适合范围查询？")]
+    [InlineData("Linux 中查看目录大小的命令是什么？")]
+    [InlineData("Git 提交时作者信息从哪里读取？")]
     public void TechnicalQuestion_IsAccepted(string question)
     {
         Assert.True(QuizReviewService.IsAcceptable(Q(question)));

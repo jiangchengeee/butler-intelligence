@@ -590,6 +590,49 @@ public sealed class QuizKnowledgeService
         return questions;
     }
 
+    /// <summary>用强模型（DeepSeek）对规则审核后的题目做一次语义复审，避免漏网的元问题。</summary>
+    private async Task<List<KnowledgeQuestion>> ReviewWithModelAsync(
+        List<KnowledgeQuestion> questions, CancellationToken ct)
+    {
+        if (_fallbackLlm is null || questions.Count == 0)
+            return questions;
+
+        try
+        {
+            var list = string.Join("\n", questions.Select((q, i) => $"[{i}] {q.Question}"));
+            const string system =
+                "你是题目审核员。判断每道题是否在考查技术知识点（编程、数据库、网络、操作系统、数据结构等），" +
+                "而不是在问资料/书籍/课程介绍、阅读方式、目录章节安排、训练营报名。" +
+                "只输出 json：{\"keepIndexes\":[0,2]}，列出应保留的题号；全部不合格输出 {\"keepIndexes\":[]}。";
+            var raw = await _fallbackLlm.CompleteAsync(system, list, ct);
+            if (string.IsNullOrWhiteSpace(raw))
+                return questions;
+
+            raw = raw.Trim();
+            if (raw.StartsWith("```", StringComparison.Ordinal))
+                raw = Regex.Replace(raw, "^```[a-zA-Z]*\\s*|```$", string.Empty).Trim();
+
+            using var doc = JsonDocument.Parse(raw);
+            if (!doc.RootElement.TryGetProperty("keepIndexes", out var array)
+                || array.ValueKind != JsonValueKind.Array)
+                return questions;
+
+            var keep = new HashSet<int>();
+            foreach (var item in array.EnumerateArray())
+            {
+                if (item.TryGetInt32(out var index) && index >= 0 && index < questions.Count)
+                    keep.Add(index);
+            }
+
+            return questions.Where((_, i) => keep.Contains(i)).ToList();
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"题目模型审核失败，保留原题：{ex.Message}");
+            return questions;
+        }
+    }
+
     private async Task<List<KnowledgeQuestion>> TryGenerateAsync(
         ILLMProvider provider, string system, string user, int count, CancellationToken ct)
     {
@@ -662,6 +705,7 @@ public sealed class QuizKnowledgeService
                     break;
             }
 
+            result = await ReviewWithModelAsync(result, ct);
             return result;
         }
         catch (Exception ex)

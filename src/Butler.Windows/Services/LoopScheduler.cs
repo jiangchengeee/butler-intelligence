@@ -43,9 +43,17 @@ public sealed class LoopScheduler : IAsyncDisposable
             else
                 await all.WaitAsync(timeout.Value);
         }
-        catch
+        catch (TimeoutException)
         {
-            // 取消/超时都按正常停机处理。
+            _log.Warn($"后台循环未在 {timeout} 内全部退出，继续停机。");
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常取消。
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"停止后台循环时出现异常：{ex.Message}");
         }
 
         _loops.Clear();
