@@ -80,6 +80,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
     private TimeSpan _lastIdleDuration;
+    private DateTimeOffset _awakeSince = DateTimeOffset.Now;
     private bool _gaming;
 
     public ButlerRuntime(
@@ -110,6 +111,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _idleWatcher = new IdleWatcher(TimeSpan.FromMinutes(Math.Max(1, settings.IdleMinutes)));
         _idleWatcher.IdleEntered += OnIdleEntered;
         _idleWatcher.Resumed += OnResumed;
+        _awakeSince = DateTimeOffset.Now;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
         _powerPlans = new PowerPlanController();
         _resourceMonitor = new WindowsResourceMonitor(log);
@@ -237,6 +240,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         _stopping = true;
         ReleaseMediaAwake();
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         try
         {
             if (_cts is not null)
@@ -1650,6 +1654,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private void OnIdleEntered(TimeSpan idle)
     {
+        // 启动或从睡眠唤醒时，Windows 仍会报告“上次输入是很久以前”：
+        // 这不是用户真的离开，不能一开机就关屏/休眠。
+        if (DateTimeOffset.Now - _awakeSince < TimeSpan.FromMinutes(2))
+        {
+            _log.Info($"检测到启动/唤醒时的历史空闲（{idle.TotalMinutes:F0} 分钟），忽略本次空闲动作。");
+            return;
+        }
+
         _lastIdleDuration = idle;
         _previousPowerPlan = _powerPlans.GetActiveGuid();
 
@@ -1692,6 +1704,15 @@ public sealed class ButlerRuntime : IAsyncDisposable
         }
 
         _log.Info($"用户空闲 {idle.TotalMinutes:F0} 分钟，已降低能耗。");
+    }
+
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+        {
+            _awakeSince = DateTimeOffset.Now;
+            _log.Info("系统从睡眠/休眠恢复，重置空闲判断。");
+        }
     }
 
     private void OnResumed(TimeSpan idle)
