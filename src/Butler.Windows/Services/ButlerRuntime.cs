@@ -1462,6 +1462,28 @@ public sealed class ButlerRuntime : IAsyncDisposable
         return false;
     }
 
+    private string StudyContentLabel(string? title)
+    {
+        var clean = string.Empty;
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            clean = Regex.Replace(
+                title,
+                @"\s*[-–—_]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi)\s*$",
+                string.Empty,
+                RegexOptions.IgnoreCase).Trim();
+        }
+
+        var label = QuizKnowledgeService.HasKnownTopic(clean)
+            ? clean
+            : (!string.IsNullOrWhiteSpace(Settings.StudyTopic) ? Settings.StudyTopic : clean);
+
+        if (string.IsNullOrWhiteSpace(label))
+            label = "刚才的内容";
+
+        return label.Length <= 40 ? label : label[..40] + "…";
+    }
+
     /// <summary>到点先悄悄把题准备好，准备好了才弹卡片；用户点确认时瞬间显示。</summary>
     private async Task PrepareAutoQuizAsync(DateTimeOffset now, string title, bool force)
     {
@@ -1511,10 +1533,18 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _preparedAt = now;
             _quizCardAt = now;
 
+            var content = StudyContentLabel(title);
+            var minutes = Math.Max(1, Settings.AutoQuizMinutes);
+            var cardTitle = force
+                ? $"看完「{content}」了，来道题练练？"
+                : $"你已经看「{content}」{minutes} 分钟了，要不要来道题练习一下？";
+            var cardDescription =
+                $"点一下我会按「{content}」出一道选择题，巩固刚才学的内容。";
+
             RaiseSuggestion(new ButlerSuggestion(
                 ButlerSuggestionKind.LearningQuiz,
-                "学习一会儿了，来道题巩固一下？",
-                "题目已经准备好了，点一下直接出题。",
+                cardTitle,
+                cardDescription,
                 null,
                 0.7,
                 RiskLevel.Low,
