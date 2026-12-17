@@ -1536,7 +1536,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             var content = StudyContentLabel(title);
             var minutes = Math.Max(1, Settings.AutoQuizMinutes);
             var cardTitle = force
-                ? $"看完「{content}」了，来道题练练？"
+                ? $"看了一会儿「{content}」，来道题练练？"
                 : $"你已经看「{content}」{minutes} 分钟了，要不要来道题练习一下？";
             var cardDescription =
                 $"点一下我会按「{content}」出一道选择题，巩固刚才学的内容。";
