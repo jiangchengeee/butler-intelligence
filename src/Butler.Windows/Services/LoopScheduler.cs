@@ -29,7 +29,7 @@ public sealed class LoopScheduler : IAsyncDisposable
             {
                 _log.Error($"[循环 {name}] 异常退出", ex);
             }
-        }, _cts.Token));
+        }));
     }
 
     public async Task StopAsync(TimeSpan? timeout = null)

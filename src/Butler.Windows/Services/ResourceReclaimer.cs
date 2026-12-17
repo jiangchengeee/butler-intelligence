@@ -38,6 +38,8 @@ public sealed class ResourceReclaimer
         "v2ray", "v2rayn", "xray", "sing-box", "nekoray",
         "l-connect-service", "l-connect", "lconnect", "lianli",
         "ollama", "ollama app", "llama-server", "llama-server.exe", "llama.cpp",
+        // WPS / 金山 PDF 的后台辅助进程：用完自己会退，关掉没有收益。
+        "kspdfocrworker", "ksolaunch", "ksomisc", "wpscloudsvr", "wpscenter", "wpsupdate", "wpsnotify",
 
         // 开发运行时 / 终端 / 构建工具：关掉它们等于直接关掉用户的开发环境，
         // 尤其 node 往往还是 Butler / DSH / VS Code 的宿主进程。

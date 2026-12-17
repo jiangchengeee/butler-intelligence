@@ -1833,6 +1833,18 @@ public sealed class ButlerRuntime : IAsyncDisposable
             && now - _lastSuggestionAt < TimeSpan.FromMinutes(2))
             return;
 
+        // 建议关闭进程前先附上“这个进程是谁”的说明，避免关掉系统/软件的正常后台组件。
+        if (suggestion.Action?.Type == "close_app"
+            && !string.IsNullOrWhiteSpace(suggestion.Action.Payload)
+            && !suggestion.Description.Contains("进程说明", StringComparison.Ordinal))
+        {
+            var info = ProcessDescriber.Describe(suggestion.Action.Payload);
+            suggestion = suggestion with
+            {
+                Description = suggestion.Description + "\n\n" + info
+            };
+        }
+
         _lastSuggestionTitle = suggestion.Title;
         _lastSuggestionAt = now;
         SuggestionRaised?.Invoke(suggestion);

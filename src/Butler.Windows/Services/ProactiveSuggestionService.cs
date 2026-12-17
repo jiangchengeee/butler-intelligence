@@ -96,6 +96,7 @@ public sealed class ProactiveSuggestionService
             })
             .Where(p => !usedApps.Contains(p.Name)
                         && !startupNames.Contains(p.Name)
+                        && !ResourceReclaimer.ProtectedNames.Contains(p.Name, StringComparer.OrdinalIgnoreCase)
                         && p.Started is not null
                         && now - p.Started.Value >= TimeSpan.FromMinutes(30))
             .OrderByDescending(p => p.Bytes)
