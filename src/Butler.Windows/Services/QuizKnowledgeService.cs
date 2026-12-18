@@ -241,6 +241,14 @@ public sealed class QuizKnowledgeService
         !string.IsNullOrWhiteSpace(title)
         && TopicKeywords.Any(t => title.Contains(t, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>当前标题命中的学科签名（用于判断学习主题是否切换）。</summary>
+    public static string TopicSignature(string? title) =>
+        string.IsNullOrWhiteSpace(title)
+            ? string.Empty
+            : string.Join("|", TopicKeywords
+                .Where(t => title.Contains(t, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(t => t, StringComparer.Ordinal));
+
     private static readonly string[] Subtopics =
     {
         "多态", "继承", "析构", "构造", "虚函数", "纯虚", "模板", "STL", "智能指针",

@@ -76,6 +76,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private bool _preparingQuiz;
     private KnowledgeQuestion? _pendingKnowledgeQuestion;
     private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
+    private bool _studyContentActive;
+    private string _studyTopicSignature = string.Empty;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
     private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
@@ -1000,9 +1002,30 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
         // 学习状态下，只要当前内容确实与学习相关就准备出题。
         // 不再要求“最近有键鼠输入”，也不再单独判断游戏（标题无关自然会被过滤）。
-        if (inStudyState && IsStudyRelevant(category, info.WindowTitle))
+        var studyRelevant = inStudyState && IsStudyRelevant(category, info.WindowTitle);
+        if (studyRelevant)
         {
+            var signature = QuizKnowledgeService.TopicSignature(info.WindowTitle);
+            if (!_studyContentActive
+                || (signature.Length > 0
+                    && !string.Equals(signature, _studyTopicSignature, StringComparison.Ordinal)))
+            {
+                // 刚开始看新的学习内容：从此刻重新计 15 分钟，避免一打开课程就推题。
+                _studyContentActive = true;
+                _studyTopicSignature = signature;
+                _lastAutoQuizAt = now;
+                _log.Info($"开始学习计时：{Trim(info.WindowTitle)}");
+            }
+
             _ = PrepareAutoQuizAsync(now, info.WindowTitle, force: false);
+        }
+        else if (_studyContentActive)
+        {
+            // 离开学习内容（刷视频/切走）：计时清零，回来重新计。
+            _studyContentActive = false;
+            _studyTopicSignature = string.Empty;
+            _lastAutoQuizAt = now;
+            _log.Info("离开学习内容，出题计时重置。");
         }
 
         // 出题卡片 15 分钟没处理就自动收起，并作废预生成的题目。
