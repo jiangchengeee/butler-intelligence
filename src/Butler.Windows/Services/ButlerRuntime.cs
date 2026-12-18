@@ -123,6 +123,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _proactive = new ProactiveSuggestionService(_autostart, _processes);
         _learning = new LearningAssistant(services.Llm, services.DeepSeek, log);
         _quizKnowledge = new QuizKnowledgeService(services.Llm, log, fallback: services.DeepSeek);
+        _quizKnowledge.CooldownHours = Math.Max(1, settings.QuizRepeatHours);
 
         _vpn = new VpnService(
             () => Settings,

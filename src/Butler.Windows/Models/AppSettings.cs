@@ -93,6 +93,9 @@ public sealed class AppSettings
     /// <summary>出题后多少分钟仍无任何操作就放弃这道题并重置出题计时；默认 15。</summary>
     public int QuizPendingMinutes { get; set; } = 15;
 
+    /// <summary>同一道题多少小时内不再重复出现；默认 24。</summary>
+    public int QuizRepeatHours { get; set; } = 24;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

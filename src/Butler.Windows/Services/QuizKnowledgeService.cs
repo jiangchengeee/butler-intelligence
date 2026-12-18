@@ -25,6 +25,9 @@ public sealed class QuizKnowledgeService
     private const int MaxContentChars = 8000;
     private const int MaxHtmlBytes = 4 * 1024 * 1024;
 
+    /// <summary>同一道题多少小时内不再重复出现（默认 24 小时）。</summary>
+    public int CooldownHours { get; set; } = 24;
+
     private readonly ILLMProvider _llm;
     private readonly ILLMProvider? _fallbackLlm;
     private readonly IAppLog _log;
@@ -171,30 +174,36 @@ public sealed class QuizKnowledgeService
     private KnowledgeQuestion? PickFrom(List<KnowledgeQuestion> questions)
     {
         var now = DateTimeOffset.UtcNow;
-        var candidates = questions
-            .Select(q => (Question: q,
-                Stat: _stats.TryGetValue(Key(q), out var stat) ? stat : null))
+        var cooldown = TimeSpan.FromHours(Math.Max(1, CooldownHours));
+
+        // 同一道题可能在多个来源里出现：按归一化题干去重，避免换个来源又问一遍。
+        var distinct = questions
+            .GroupBy(Key)
+            .Select(g => g.First())
             .ToList();
 
-        // 1. 最近答错的优先（至少隔 30 分钟再问）。
-        var wrong = candidates
-            .Where(x => x.Stat is { Wrong: > 0 }
-                        && now - x.Stat.LastAsked >= TimeSpan.FromMinutes(30))
-            .OrderBy(x => x.Stat!.LastAsked)
+        // 冷却期内问过的题一律不再出（包括答错的题），避免同一道题反复出现。
+        var available = distinct
+            .Where(q => !_stats.TryGetValue(Key(q), out var stat) || now - stat.LastAsked >= cooldown)
+            .ToList();
+        if (available.Count == 0)
+            return null;
+
+        // 1. 答错过的优先（但仍受冷却期限制）。
+        var wrong = available
+            .Where(q => _stats.TryGetValue(Key(q), out var stat) && stat.Wrong > 0)
+            .OrderBy(q => _stats[Key(q)].LastAsked)
             .ToList();
         if (wrong.Count > 0)
-            return wrong[0].Question;
+            return wrong[0];
 
         // 2. 没问过的题。
-        var fresh = candidates.Where(x => x.Stat is null).ToList();
+        var fresh = available.Where(q => !_stats.ContainsKey(Key(q))).ToList();
         if (fresh.Count > 0)
-            return fresh[Random.Shared.Next(fresh.Count)].Question;
+            return fresh[Random.Shared.Next(fresh.Count)];
 
-        // 3. 都问过：选最久没问的，但 12 小时内问过的题不再重复（避免反复问同一道）。
-        var oldest = candidates.OrderBy(x => x.Stat!.LastAsked).First();
-        return now - oldest.Stat!.LastAsked >= TimeSpan.FromHours(12)
-            ? oldest.Question
-            : null;
+        // 3. 都问过且已过冷却期：选最久没问的。
+        return available.OrderBy(q => _stats[Key(q)].LastAsked).First();
     }
 
     public KnowledgeQuestion? RandomQuestion()
@@ -327,25 +336,36 @@ public sealed class QuizKnowledgeService
             stat ??= new QuestionStat();
             stat.Asked++;
             if (correct)
+            {
                 stat.Correct++;
+                stat.Wrong = 0; // 答对即视为掌握，不再优先重问
+            }
             else
+            {
                 stat.Wrong++;
+            }
             stat.LastAsked = DateTimeOffset.UtcNow;
             _stats[key] = stat;
             SaveStats();
         }
     }
 
-    private int ScoreOf(KnowledgeQuestion question)
-    {
-        if (!_stats.TryGetValue(Key(question), out var stat))
-            return 60; // 没问过：优先
-        return stat.Wrong > 0 ? 100 : 20; // 错过的最高优先
-    }
-
     private static string Key(KnowledgeQuestion question) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            Encoding.UTF8.GetBytes(question.Question)))[..16];
+            Encoding.UTF8.GetBytes(NormalizeQuestion(question.Question))))[..16];
+
+    private static string NormalizeQuestion(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (var ch in text.Trim().ToLowerInvariant())
+        {
+            if (char.IsWhiteSpace(ch) || char.IsPunctuation(ch))
+                continue;
+            builder.Append(ch);
+        }
+
+        return builder.ToString();
+    }
 
     public sealed class QuestionStat
     {
@@ -768,18 +788,20 @@ public sealed class QuizKnowledgeService
             if (sources is not null)
             {
                 var before = sources.Sum(s => s.Questions.Count);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 _sources.AddRange(sources
                     .Select(s => s with
                     {
                         Questions = s.Questions
                             .Where(IsAcceptableQuestion)
+                            .Where(q => seen.Add(Key(q)))
                             .ToList()
                     })
                     .Where(s => s.Questions.Count > 0));
 
                 var after = _sources.Sum(s => s.Questions.Count);
                 if (after < before)
-                    _log.Info($"题库审核：加载时过滤掉 {before - after} 道不合格题目。");
+                    _log.Info($"题库审核：加载时过滤/去重掉 {before - after} 道不合格或重复题目。");
 
                 if (after < before)
                     Save();

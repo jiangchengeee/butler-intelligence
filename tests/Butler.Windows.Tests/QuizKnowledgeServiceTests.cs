@@ -114,6 +114,35 @@ public class QuizKnowledgeServiceTests
     }
 
     [Fact]
+    public void DuplicateQuestionsAcrossSources_AreDedupedOnLoad()
+    {
+        var path = CreateBank(
+            ("C++面试题 | 小林coding", "关于指针和引用的区别"),
+            ("另一份 C++ 题", "关于指针和引用的区别"));
+
+        var service = new QuizKnowledgeService(
+            new NullLLMProvider(), NullAppLog.Instance, path);
+
+        var total = service.Sources.Sum(s => s.Questions.Count);
+        Assert.Equal(1, total);
+    }
+
+    [Fact]
+    public void AnsweredQuestion_IsNotRepeatedWithinCooldown()
+    {
+        var path = CreateBank(("C++面试题 | 小林coding", "关于指针和引用的区别"));
+
+        var service = new QuizKnowledgeService(
+            new NullLLMProvider(), NullAppLog.Instance, path);
+
+        var question = service.PickForContext("C++ 指针");
+        Assert.NotNull(question);
+
+        service.RecordResult(question!, correct: false);
+        Assert.Null(service.PickForContext("C++ 指针"));
+    }
+
+    [Fact]
     public async Task UnknownTitle_UsesModelToMatchSource()
     {
         var path = CreateBank(
