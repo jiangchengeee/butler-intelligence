@@ -101,6 +101,13 @@ public sealed class LearningAssistant
         return result;
     }
 
+    /// <summary>刚答过题/刚出过题：重新计视频停留时间，避免一答完又触发“看了一会儿”。</summary>
+    public void ResetVideoDwell(DateTimeOffset now)
+    {
+        if (_category == ForegroundCategory.VideoLearning)
+            _categorySince = now;
+    }
+
     public async Task<string> GenerateHintAsync(string windowTitle, CancellationToken ct = default)
     {
         var user = string.IsNullOrWhiteSpace(windowTitle)

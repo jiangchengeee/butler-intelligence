@@ -78,6 +78,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastAutoQuizAt = DateTimeOffset.MinValue;
     private bool _studyContentActive;
     private string _studyTopicSignature = string.Empty;
+    private DateTimeOffset _lastQuizResolvedAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
     private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
@@ -314,6 +315,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                     _pendingKnowledgeQuestion = null;
                     _explainAsked = false;
                     _lastAutoQuizAt = DateTimeOffset.Now;
+                    MarkQuizResolved();
                     if (knowledgeQuestion is not null)
                         _quizKnowledge.RecordResult(knowledgeQuestion, choice.Value == quiz.AnswerIndex);
                     return GradeQuiz(quiz, choice.Value);
@@ -325,6 +327,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 _pendingQuiz = null;
                 _explainAsked = false;
                 _lastAutoQuizAt = DateTimeOffset.Now;
+                MarkQuizResolved();
                 return GradeQuiz(quiz, null);
             }
         }
@@ -659,6 +662,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 _pendingKnowledgeQuestion = null;
                 _explainAsked = false;
                 _lastAutoQuizAt = DateTimeOffset.Now;
+                MarkQuizResolved();
 
                 var answerLine = explained.IsMultipleChoice
                                  && explained.AnswerIndex is { } idx
@@ -1071,6 +1075,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _preparedKnowledgeQuestion = null;
         _preparedSource = null;
         _lastAutoQuizAt = DateTimeOffset.Now;
+        MarkQuizResolved();
         SuggestionExpired?.Invoke();
         _log.Info($"出题卡片 {Settings.QuizCardMinutes} 分钟未处理，已自动收起。");
     }
@@ -1104,6 +1109,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _pendingKnowledgeQuestion = null;
             _explainAsked = false;
             _lastAutoQuizAt = now;
+            MarkQuizResolved();
             SuggestionExpired?.Invoke();
             AddChat("Butler",
                 "这道题超过 " + Settings.QuizPendingMinutes + " 分钟没作答，先跳过了；过一会儿再出下一题。\n\n" +
@@ -1508,6 +1514,12 @@ public sealed class ButlerRuntime : IAsyncDisposable
     }
 
     /// <summary>到点先悄悄把题准备好，准备好了才弹卡片；用户点确认时瞬间显示。</summary>
+    private void MarkQuizResolved()
+    {
+        _lastQuizResolvedAt = DateTimeOffset.Now;
+        _learning.ResetVideoDwell(DateTimeOffset.Now);
+    }
+
     private async Task PrepareAutoQuizAsync(DateTimeOffset now, string title, bool force)
     {
         if (_preparingQuiz || _pendingQuiz is not null)
@@ -1555,6 +1567,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _preparedSource = source;
             _preparedAt = now;
             _quizCardAt = now;
+            MarkQuizResolved();
 
             var content = StudyContentLabel(title);
             var minutes = Math.Max(1, Settings.AutoQuizMinutes);
@@ -1599,9 +1612,18 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 break;
 
             case LearningEventKind.VideoFinished:
+                // 刚出过题/刚答完题的一段时间内不再因“离开视频窗口”马上推题。
+                if (DateTimeOffset.Now - _lastQuizResolvedAt
+                    < TimeSpan.FromMinutes(Math.Max(1, Settings.AutoQuizMinutes)))
+                    break;
+
                 // 看完视频先把题准备好，但只有内容与学习相关才出题。
                 if (IsStudyRelevant(ForegroundCategory.VideoLearning, learningEvent.WindowTitle))
+                {
+                    _learning.ResetVideoDwell(DateTimeOffset.Now);
                     _ = PrepareAutoQuizAsync(DateTimeOffset.Now, learningEvent.WindowTitle, force: true);
+                }
+
                 break;
         }
     }
@@ -2047,6 +2069,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _pendingKnowledgeQuestion = null;
         _explainAsked = false;
         _lastAutoQuizAt = DateTimeOffset.Now;
+        MarkQuizResolved();
 
         if (knowledge is not null)
             _quizKnowledge.RecordResult(knowledge, index == quiz.AnswerIndex);
