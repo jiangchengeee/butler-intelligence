@@ -44,13 +44,13 @@ public class LearningAssistantTests
     }
 
     [Fact]
-    public void LeavingVideoAfterTenMinutes_RaisesQuiz()
+    public void LeavingVideoAfterFifteenMinutes_RaisesQuiz()
     {
         var assistant = new LearningAssistant(new NullLLMProvider());
 
         assistant.Observe(T0, new ForegroundInfo("bilibili", "线性代数 第 1 讲"), TimeSpan.Zero);
         var events = assistant.Observe(
-            T0.AddMinutes(11),
+            T0.AddMinutes(16),
             new ForegroundInfo("chrome", "GitHub"),
             TimeSpan.Zero);
 

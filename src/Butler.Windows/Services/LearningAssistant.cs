@@ -30,7 +30,7 @@ public sealed class LearningAssistant
     private static readonly TimeSpan StuckIdle = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan StuckDwell = TimeSpan.FromMinutes(8);
     private static readonly TimeSpan StuckCooldown = TimeSpan.FromMinutes(20);
-    private static readonly TimeSpan VideoDwell = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan VideoDwell = TimeSpan.FromMinutes(15);
 
     private readonly ILLMProvider _llm;
     private readonly ILLMProvider? _strongLlm;
