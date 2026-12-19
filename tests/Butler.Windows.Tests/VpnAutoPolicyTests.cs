@@ -31,6 +31,16 @@ public class VpnAutoPolicyTests
     }
 
     [Theory]
+    [InlineData("WindowsTerminal", "codex - Windows Terminal", "ChatGPT")]
+    [InlineData("ChatGPT", "ChatGPT", "ChatGPT")]
+    [InlineData("Claude", "Claude", "Claude")]
+    [InlineData("chrome", "ChatGPT - Google Chrome", "ChatGPT")]
+    public void AiAppsAndPages_AreDetected(string process, string title, string expected)
+    {
+        Assert.Equal(expected, VpnAutoPolicy.DetectSite(new ForegroundInfo(process, title)));
+    }
+
+    [Theory]
     [InlineData("无法访问此网站")]
     [InlineData("ERR_CONNECTION_RESET")]
     [InlineData("连接已重置")]

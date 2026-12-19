@@ -31,6 +31,7 @@ public sealed class VpnAutoPolicy
         ("spotify", "Spotify"),
         ("openai", "OpenAI"),
         ("chatgpt", "ChatGPT"),
+        ("gpt", "GPT"),
         ("claude", "Claude"),
         ("anthropic", "Anthropic"),
         ("gemini", "Gemini"),
@@ -76,6 +77,12 @@ public sealed class VpnAutoPolicy
 
     public static bool IsBrowserProcess(string? process) =>
         BrowserProcesses.Contains(ForegroundAppClassifier.Normalize(process));
+
+    private static bool IsSensitiveSite(string? site) =>
+        site is "ChatGPT" or "OpenAI" or "GPT" or "Claude" or "Anthropic" or "Gemini";
+
+    /// <summary>当前是否在 ChatGPT/Claude 等“正在对话”的站点上（不自动换节点）。</summary>
+    public bool IsSensitiveSiteActive => IsSensitiveSite(_lastSite);
 
     /// <summary>直连探测域名（绕过系统代理）；60 秒缓存结果。</summary>
     private async Task<bool> ProbeDirectAsync(string domain, CancellationToken ct)
@@ -166,10 +173,32 @@ public sealed class VpnAutoPolicy
     public static string? DetectSite(ForegroundInfo foreground)
     {
         var process = ForegroundAppClassifier.Normalize(foreground.ProcessName);
-        if (!Browsers.Contains(process))
-            return null;
-
         var title = (foreground.WindowTitle ?? string.Empty).Trim();
+
+        if (!Browsers.Contains(process))
+        {
+            // ChatGPT 桌面版 / Codex CLI / Claude 桌面版等：按标题识别 AI 对话/编程工具。
+            if (title.Length > 0)
+            {
+                if (Regex.IsMatch(title, "chatgpt|openai|codex", RegexOptions.IgnoreCase))
+                    return "ChatGPT";
+                if (Regex.IsMatch(title, "claude|anthropic", RegexOptions.IgnoreCase))
+                    return "Claude";
+                if (Regex.IsMatch(title, "gemini", RegexOptions.IgnoreCase))
+                    return "Gemini";
+            }
+
+            if (process is "chatgpt" or "claude" or "gemini")
+                return process switch
+                {
+                    "chatgpt" => "ChatGPT",
+                    "claude" => "Claude",
+                    _ => "Gemini"
+                };
+
+            return null;
+        }
+
         if (title.Length == 0)
             return null;
 
@@ -407,7 +436,10 @@ public sealed class VpnAutoPolicy
 
             // 切到新的外网站点不再全节点测速——会打断正在用的长连接（Codex/ChatGPT 等）。
             // 只做定期健康检查：当前节点延迟超过阈值才换。
-            if (now - _lastHealthCheck >= TimeSpan.FromSeconds(60))
+            // ChatGPT/Claude/Gemini 这类对话站点不再自动换节点，避免说完一半被打断；
+            // 页面明确地区报错时才切美国节点。
+            var sensitiveNow = IsSensitiveSite(site);
+            if (!sensitiveNow && now - _lastHealthCheck >= TimeSpan.FromSeconds(60))
             {
                 _lastHealthCheck = now;
                 var health = await _vpn.EnsureHealthyAsync(ct);
@@ -415,20 +447,20 @@ public sealed class VpnAutoPolicy
                     _notify(health);
             }
 
-            // Gemini 对地区敏感：香港节点不支持；页面提示地区限制或当前节点是香港时，
+            // ChatGPT/Gemini 对地区敏感：香港节点不支持；页面提示地区限制或当前节点是香港时，
             // 自动切到美国节点（2 分钟冷却）。
-            var gemini = string.Equals(site, "Gemini", StringComparison.OrdinalIgnoreCase);
+            var regionSensitive = site is "Gemini" or "ChatGPT" or "OpenAI" or "GPT";
             var hkNode = status.Node is not null
                          && (status.Node.Contains("香港", StringComparison.Ordinal)
                              || status.Node.Contains("HK", StringComparison.OrdinalIgnoreCase));
-            if (gemini
+            if (regionSensitive
                 && (IsRegionBlockedTitle(foreground.WindowTitle) || hkNode)
                 && now - _lastRegionFixAt >= TimeSpan.FromMinutes(2))
             {
                 _lastRegionFixAt = now;
                 _lastForeignSeen = now;
                 var region = await _vpn.SelectRegionNodeAsync("美国", ct);
-                _notify($"Gemini 在部分节点（如香港）不可用，{region}；刷新页面试试。");
+                _notify($"{site} 在部分节点（如香港）不可用，{region}；刷新页面试试。");
                 _refreshBrowser?.Invoke();
             }
 
@@ -469,9 +501,9 @@ public sealed class VpnAutoPolicy
             _manualOverride = false;
             _lastHealthCheck = DateTimeOffset.Now;
             var autoSite = site;
-            if (string.Equals(site, "Gemini", StringComparison.OrdinalIgnoreCase))
+            if (site is "Gemini" or "ChatGPT" or "OpenAI" or "GPT")
             {
-                // Gemini 不支持香港等地区，直接挑美国节点。
+                // 这些站点不支持香港等地区，直接挑美国节点。
                 var region = await _vpn.SelectRegionNodeAsync("美国", ct);
                 _notify($"检测到 {site}，已自动开启 VPN；{region}。如果页面已经报错，刷新一下即可。");
             }
