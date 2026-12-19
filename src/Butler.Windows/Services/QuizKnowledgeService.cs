@@ -217,9 +217,14 @@ public sealed class QuizKnowledgeService
 
     private static readonly string[] TopicKeywords =
     {
-        "C++", "Java", "Golang", "Go语言", "Python", "MySQL", "Redis", "数据库", "SQL",
-        "PostgreSQL", "Oracle", "MongoDB", "网络", "HTTP", "TCP",
-        "操作系统", "Linux", "Ubuntu", "WSL", "Agent", "RAG", "LLM", "大模型", "算法", "数据结构", "测试", "前端"
+        "C++", "C#", "Rust", "Java", "Golang", "Go语言", "Python", "JavaScript", "TypeScript",
+        "React", "Vue", "MySQL", "Redis", "数据库", "SQL", "PostgreSQL", "Oracle", "MongoDB",
+        "网络", "HTTP", "HTTPS", "SSL", "TLS", "TCP", "UDP", "socket", "epoll", "协议",
+        "操作系统", "Linux", "Ubuntu", "WSL", "Shell", "多线程", "线程", "并发", "进程",
+        "内存", "死锁", "文件", "锁", "链表", "队列", "栈", "排序", "哈希", "面向对象",
+        "继承", "多态", "模板", "STL", "指针", "引用", "缓存", "消息队列", "分布式",
+        "微服务", "容器", "Docker", "Kubernetes", "Git", "Agent", "RAG", "LLM", "大模型",
+        "算法", "数据结构", "测试", "前端"
     };
 
     private static readonly string[] MetaMarkers =

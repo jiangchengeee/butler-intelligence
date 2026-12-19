@@ -1484,13 +1484,24 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (category is ForegroundCategory.CodeEditor or ForegroundCategory.AlgorithmPractice)
             return true;
 
-        // 浏览器/视频：标题必须能看出学科（C++、MySQL、网络、操作系统等），
-        // 否则视为刷视频/开小差，不出题。
+        // 浏览器/视频：标题要能看出学科（C++、MySQL、网络、socket 等），
+        // 或者明显是课程/教程类标题，否则视为刷视频/开小差，不出题。
         if (category is ForegroundCategory.Browser or ForegroundCategory.VideoLearning)
-            return QuizKnowledgeService.HasKnownTopic(title);
+            return QuizKnowledgeService.HasKnownTopic(title) || LooksLikeCourseTitle(title);
 
         return false;
     }
+
+    private static readonly string[] CourseMarkers =
+    {
+        "教程", "教学", "讲解", "入门", "实战", "课程", "网课", "第讲", "第一讲", "第二讲",
+        "公开课", "训练营", "从零", "精讲", "手写", "源码解析"
+    };
+
+    private static bool LooksLikeCourseTitle(string? title) =>
+        !string.IsNullOrWhiteSpace(title)
+        && (CourseMarkers.Any(m => title.Contains(m, StringComparison.OrdinalIgnoreCase))
+            || (title.Contains('第') && title.Contains('讲')));
 
     private string StudyContentLabel(string? title)
     {

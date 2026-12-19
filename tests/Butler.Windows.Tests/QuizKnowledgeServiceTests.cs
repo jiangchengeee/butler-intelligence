@@ -171,6 +171,23 @@ public class QuizKnowledgeServiceTests
         Assert.Null(await service.PickForContextAsync("华为云 数据库 课程"));
     }
 
+    [Theory]
+    [InlineData("封装socket客户端_哔哩哔哩_bilibili - Google Chrome")]
+    [InlineData("多线程并发编程 - 抖音精选")]
+    [InlineData("epoll 深入讲解")]
+    public void SocketAndConcurrencyVideos_AreRecognizedAsStudyTopics(string title)
+    {
+        Assert.True(QuizKnowledgeService.HasKnownTopic(title));
+    }
+
+    [Theory]
+    [InlineData("异环 - 抖音")]
+    [InlineData("抖音精选电脑版 - 抖音旗下优质视频平台")]
+    public void EntertainmentTitles_AreNotStudyTopics(string title)
+    {
+        Assert.False(QuizKnowledgeService.HasKnownTopic(title));
+    }
+
     private sealed class StubLlm : ILLMProvider
     {
         private readonly Func<string, string> _responder;
