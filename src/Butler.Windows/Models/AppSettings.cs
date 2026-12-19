@@ -96,6 +96,9 @@ public sealed class AppSettings
     /// <summary>同一道题多少小时内不再重复出现；默认 24。</summary>
     public int QuizRepeatHours { get; set; } = 24;
 
+    /// <summary>标题关键词认不出来时，是否让模型判断当前内容是不是在学习。</summary>
+    public bool AutoStudyClassify { get; set; } = true;
+
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 

@@ -40,6 +40,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private readonly ResourceReclaimer _reclaimer;
     private readonly ProactiveSuggestionService _proactive;
     private readonly LearningAssistant _learning;
+    private readonly StudyContentClassifier _studyClassifier;
     private readonly QuizKnowledgeService _quizKnowledge;
     private readonly VpnService _vpn;
     private readonly VpnAutoPolicy _vpnPolicy;
@@ -79,6 +80,8 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private bool _studyContentActive;
     private string _studyTopicSignature = string.Empty;
     private DateTimeOffset _lastQuizResolvedAt = DateTimeOffset.MinValue;
+    private StudyClassification? _studyClassification;
+    private string _studyClassificationTitle = string.Empty;
     private DateTimeOffset _lastLocalModelSetupAttempt = DateTimeOffset.MinValue;
     private bool _localModelSetupRunning;
     private string? _previousPowerPlan;
@@ -122,6 +125,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         _reclaimer = new ResourceReclaimer(_processes, services.Store, () => Settings, log, _adapter);
         _proactive = new ProactiveSuggestionService(_autostart, _processes);
         _learning = new LearningAssistant(services.Llm, services.DeepSeek, log);
+        _studyClassifier = new StudyContentClassifier(services.Llm, services.DeepSeek, log);
         _quizKnowledge = new QuizKnowledgeService(services.Llm, log, fallback: services.DeepSeek);
         _quizKnowledge.CooldownHours = Math.Max(1, settings.QuizRepeatHours);
 
@@ -1008,6 +1012,23 @@ public sealed class ButlerRuntime : IAsyncDisposable
         // 学习状态下，只要当前内容确实与学习相关就准备出题。
         // 不再要求“最近有键鼠输入”，也不再单独判断游戏（标题无关自然会被过滤）。
         var studyRelevant = inStudyState && IsStudyRelevant(category, info.WindowTitle);
+
+        // 关键词认不出来时让模型判断（换学科/换说法不用再改词表）。
+        if (inStudyState
+            && !studyRelevant
+            && category != ForegroundCategory.Game
+            && Settings.AutoStudyClassify
+            && !string.IsNullOrWhiteSpace(info.WindowTitle))
+        {
+            var classification = await _studyClassifier.ClassifyAsync(info.WindowTitle, ct);
+            if (classification.IsStudy)
+            {
+                studyRelevant = true;
+                _studyClassification = classification;
+                _studyClassificationTitle = info.WindowTitle;
+            }
+        }
+
         if (studyRelevant)
         {
             var signature = QuizKnowledgeService.TopicSignature(info.WindowTitle);
@@ -1505,6 +1526,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private string StudyContentLabel(string? title)
     {
+        if (_studyClassification is { IsStudy: true } cls
+            && string.Equals(title, _studyClassificationTitle, StringComparison.Ordinal))
+        {
+            var modelLabel = string.IsNullOrWhiteSpace(cls.Summary) ? cls.Topic : cls.Summary;
+            if (!string.IsNullOrWhiteSpace(modelLabel))
+                return modelLabel.Length <= 40 ? modelLabel : modelLabel[..40] + "…";
+        }
+
         var clean = string.Empty;
         if (!string.IsNullOrWhiteSpace(title))
         {
@@ -2052,6 +2081,16 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
     private string QuizContext(string? title)
     {
+        if (_studyClassification is { IsStudy: true } cls
+            && string.Equals(title, _studyClassificationTitle, StringComparison.Ordinal))
+        {
+            var extra = string.Join(" ", new[] { cls.Topic, cls.Summary }
+                .Concat(cls.Keywords)
+                .Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (!string.IsNullOrWhiteSpace(extra))
+                return $"{title} {extra}".Trim();
+        }
+
         if (QuizKnowledgeService.HasKnownTopic(title))
             return title!;
 
