@@ -1681,12 +1681,15 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private volatile bool _mediaWatching;
     private DateTimeOffset _lastMediaSeenAt = DateTimeOffset.MinValue;
 
-    /// <summary>看视频时阻止 Windows 关屏/睡眠（否则没有键鼠输入会被系统判定空闲）。</summary>
+    private bool IsIdleWakeState() =>
+        CurrentState.Id is "work" or "game" or "study";
+
+    /// <summary>看视频/处于工作、游戏、学习状态时阻止 Windows 关屏/睡眠。</summary>
     private void UpdateMediaAwake()
     {
         try
         {
-            var watching = IsWatchingMedia();
+            var watching = IsWatchingMedia() || IsIdleWakeState();
             if (!watching)
             {
                 _mediaWatching = false;
@@ -1708,7 +1711,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
                 Name = "ButlerMediaAwake"
             };
             _mediaAwakeThread.Start();
-            _log.Info("检测到正在播放视频/媒体，已阻止 Windows 关屏/睡眠。");
+            _log.Info(IsIdleWakeState()
+                ? $"当前处于「{CurrentState.Name}」状态，已阻止 Windows 关屏/睡眠。"
+                : "检测到正在播放视频/媒体，已阻止 Windows 关屏/睡眠。");
         }
         catch
         {
@@ -1794,7 +1799,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
             now, CurrentState.Id, "idle", string.Empty, null, (long)idle.TotalMilliseconds));
 
         // 看视频/直播时没有键鼠输入，但人是在的：不要关屏、不要休眠。
-        // 除了当前前台判断，5 分钟内检测到过媒体也算（避免取前台瞬间误判导致黑屏）。
+        // 工作/游戏/学习状态下也一律不自动休眠（用户要求）。
+        // 5 分钟内检测到过媒体也算（避免取前台瞬间误判导致黑屏）。
+        if (IsIdleWakeState())
+        {
+            _log.Info($"已空闲 {idle.TotalMinutes:F0} 分钟，当前处于「{CurrentState.Name}」状态，不自动休眠。");
+            return;
+        }
+
         if (IsWatchingMedia()
             || DateTimeOffset.Now - _lastMediaSeenAt < TimeSpan.FromMinutes(5))
         {
