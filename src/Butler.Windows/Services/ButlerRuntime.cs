@@ -823,6 +823,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
         if (state.Id == "study")
             _lastAutoQuizAt = DateTimeOffset.Now;
 
+        // 工作/游戏/学习状态立即进入不休眠；切走时恢复。
+        UpdateMediaAwake();
+
         await Task.CompletedTask;
         return true;
     }
@@ -1081,6 +1084,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         // 出题卡片到期也在这里检查：Butler 自己在前台时前台循环会提前返回，靠这个兜底。
         CheckQuizCardExpiry(DateTimeOffset.Now);
         CheckPendingQuiz(DateTimeOffset.Now);
+        UpdateMediaAwake();
 
         await Task.CompletedTask;
     }
