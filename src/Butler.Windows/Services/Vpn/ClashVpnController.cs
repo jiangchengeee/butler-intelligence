@@ -338,6 +338,85 @@ public sealed class ClashVpnController : IVpnController, IDisposable
             name.Contains(marker, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>当前前台程序是否有走代理的活跃连接（用于判断“正在访问外网”）。</summary>
+    public async Task<bool> HasActiveProxiedConnectionAsync(string? foregroundProcess, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _http.GetAsync("connections", ct);
+            if (!response.IsSuccessStatusCode)
+                return false;
+
+            var data = await response.Content.ReadFromJsonAsync<ConnectionsResponse>(Json, ct);
+            if (data?.Connections is null || data.Connections.Count == 0)
+                return false;
+
+            var fg = NormalizeProcess(foregroundProcess);
+            var fgIsDevHost = IsDevHost(fg);
+
+            foreach (var connection in data.Connections)
+            {
+                var chains = connection.Chains;
+                if (chains is null || chains.Count == 0)
+                    continue;
+                if (chains.Any(c => c.Equals("DIRECT", StringComparison.OrdinalIgnoreCase)
+                                    || c.StartsWith("REJECT", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                var host = connection.Metadata?.Host;
+                if (string.IsNullOrWhiteSpace(host))
+                    continue;
+
+                var process = NormalizeProcess(connection.Metadata?.Process);
+                if (process.Length == 0)
+                    continue;
+
+                if (fg.Length > 0 && fg == process)
+                    return true;
+
+                // 终端/IDE 前台时，脚本/子进程（node/python/codex 等）的连接也算。
+                if (fgIsDevHost && IsDevHost(process))
+                    return true;
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static readonly HashSet<string> DevHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "windowsterminal", "wt", "cmd", "powershell", "pwsh", "code", "code - insiders",
+        "devenv", "idea64", "pycharm64", "rider64", "webstorm64", "goland64", "node",
+        "nodejs", "python", "pythonw", "java", "javaw", "go", "cargo", "dotnet", "butler"
+    };
+
+    private static bool IsDevHost(string process) =>
+        process.Length > 0 && DevHosts.Contains(process);
+
+    private static string NormalizeProcess(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+
+        var trimmed = name.Trim();
+        if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[..^4];
+        var slash = trimmed.LastIndexOf('\\');
+        if (slash >= 0)
+            trimmed = trimmed[(slash + 1)..];
+        return trimmed.ToLowerInvariant();
+    }
+
+    private sealed record ConnectionsResponse(List<ConnectionEntry>? Connections);
+
+    private sealed record ConnectionEntry(List<string>? Chains, ConnectionMetadata? Metadata);
+
+    private sealed record ConnectionMetadata(string? Host, string? Process);
+
     private sealed record ProxiesResponse(Dictionary<string, ClashProxy>? Proxies);
 
     private sealed record ClashProxy(string? Name, string? Type, string? Now, List<string>? All);

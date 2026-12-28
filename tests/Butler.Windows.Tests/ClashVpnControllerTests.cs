@@ -29,6 +29,58 @@ public class ClashVpnControllerTests
         }
         """;
 
+    [Fact]
+    public async Task ProxiedConnectionForForegroundProcess_IsDetected()
+    {
+        var handler = new StubHttpHandler((request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath.TrimStart('/');
+            if (path == "connections")
+            {
+                return StubHttpHandler.Json("""
+                    {
+                      "connections": [
+                        {"metadata":{"host":"www.google.com","process":"chrome.exe"},
+                         "chains":["节点选择","香港HK-HY2","谷歌服务"]},
+                        {"metadata":{"host":"www.baidu.com","process":"chrome.exe"},
+                         "chains":["DIRECT"]}
+                      ]
+                    }
+                    """);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        var controller = new ClashVpnController(http, "PROXY");
+
+        Assert.True(await controller.HasActiveProxiedConnectionAsync("chrome"));
+        Assert.False(await controller.HasActiveProxiedConnectionAsync("notepad"));
+    }
+
+    [Fact]
+    public async Task DevHostChildProcessProxyConnection_IsDetected()
+    {
+        var handler = new StubHttpHandler((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.TrimStart('/') == "connections")
+            {
+                return StubHttpHandler.Json("""
+                    {"connections":[{"metadata":{"host":"api.openai.com","process":"node.exe"},
+                     "chains":["节点选择","美国LA-优化-GPT"]}]}
+                    """);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var http = new HttpClient(handler) { BaseAddress = new Uri("http://clash.local/") };
+        var controller = new ClashVpnController(http, "PROXY");
+
+        Assert.True(await controller.HasActiveProxiedConnectionAsync("WindowsTerminal"));
+    }
+
     private static (ClashVpnController Controller, StubHttpHandler Handler) Create()
     {
         var handler = new StubHttpHandler((request, body) =>

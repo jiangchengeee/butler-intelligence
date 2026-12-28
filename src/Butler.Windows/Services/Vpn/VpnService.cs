@@ -306,6 +306,27 @@ public sealed class VpnService : IDisposable
         }
     }
 
+    /// <summary>当前前台程序是否有走代理的活跃连接（Clash 系客户端才支持）。</summary>
+    public async Task<bool> HasActiveProxiedTrafficAsync(string? foregroundProcess, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (!Status.Enabled || _controller is not ClashVpnController clash)
+                return false;
+
+            return await clash.HasActiveProxiedConnectionAsync(foregroundProcess, ct);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>VPN 已开启时检查当前节点延迟；过高或测不通就切到最低延迟节点。</summary>
     public async Task<string?> EnsureHealthyAsync(CancellationToken ct = default)
     {

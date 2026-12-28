@@ -378,6 +378,14 @@ public sealed class VpnAutoPolicy
                 return;
             }
 
+            // 标题没命中站点名单时，看当前程序有没有走代理的活跃连接：
+            // 有就说明正在访问外网（包括没在名单里的网站、终端/IDE 里的脚本），不要自动关。
+            if (status.Enabled
+                && await _vpn.HasActiveProxiedTrafficAsync(foreground.ProcessName, ct))
+            {
+                _lastForeignSeen = now;
+            }
+
             // 用户手动开/关过 VPN：不接管、不自动关，尊重手动选择。
             if (_manualOverride)
             {
