@@ -41,4 +41,11 @@ public class RemoteAccessServiceTests
         Assert.Empty(RemoteAccessService.ParseAllowedIps(""));
         Assert.Empty(RemoteAccessService.ParseAllowedIps(null));
     }
+
+    [Fact]
+    public void DefaultAllowedIps_IncludesTailscaleRange()
+    {
+        var list = RemoteAccessService.DefaultAllowedIps();
+        Assert.Contains("100.64.0.0/10", list);
+    }
 }

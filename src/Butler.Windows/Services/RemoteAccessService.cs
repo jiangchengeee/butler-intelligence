@@ -160,10 +160,44 @@ public static class RemoteAccessService
         return result;
     }
 
-    /// <summary>限制 RDP 只能从指定来源 IP 连接；列表为空则允许任意来源（公网）。</summary>
-    public static bool ApplyAllowedIps(string? allowedIps, out string message)
+    /// <summary>默认安全来源：局域网 /24 + Tailscale 虚拟内网（100.64.0.0/10）。</summary>
+    public static IReadOnlyList<string> DefaultAllowedIps()
+    {
+        var result = new List<string> { "100.64.0.0/10" };
+        foreach (var ip in GetIPv4Addresses().Split(new[] { ' ', '/' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = ip.Split('.');
+            if (parts.Length == 4 && int.TryParse(parts[0], out var a) && int.TryParse(parts[1], out var b)
+                && int.TryParse(parts[2], out var c))
+            {
+                result.Add($"{a}.{b}.{c}.0/24");
+                break;
+            }
+        }
+
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>限制 RDP 来源 IP：显式列表优先；为空且未允许公网时只允许局域网 + Tailscale。</summary>
+    public static bool ApplyAllowedIps(
+        string? allowedIps, out string message, bool allowPublic = false)
     {
         var list = ParseAllowedIps(allowedIps);
+        var mode = "限制来源";
+        if (list.Count == 0)
+        {
+            if (allowPublic)
+            {
+                list = new List<string>();
+                mode = "允许公网";
+            }
+            else
+            {
+                list = DefaultAllowedIps().ToList();
+                mode = "仅局域网 + Tailscale";
+            }
+        }
+
         var addressScript = list.Count == 0
             ? "Set-NetFirewallRule -DisplayGroup 'Remote Desktop' -RemoteAddress Any"
             : "Set-NetFirewallRule -DisplayGroup 'Remote Desktop' -RemoteAddress @("
@@ -177,8 +211,8 @@ public static class RemoteAccessService
         }
 
         message = list.Count == 0
-            ? "远程来源限制：不限（任意 IP；已启用 NLA + 账户锁定加固，建议配合 Tailscale 或设置来源 IP）。"
-            : $"远程来源限制：只允许 {string.Join("、", list)} 访问 3389。";
+            ? "远程来源限制：不限（公网任意 IP 可访问；已启用 NLA + 账户锁定，小心暴露）。"
+            : $"远程来源限制（{mode}）：只允许 {string.Join("、", list)} 访问 3389。";
         return true;
     }
 
