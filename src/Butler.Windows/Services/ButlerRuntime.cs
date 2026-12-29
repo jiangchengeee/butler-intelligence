@@ -428,53 +428,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             || (text.Contains("远程桌面", StringComparison.Ordinal) && text.Contains("开", StringComparison.Ordinal)))
         {
             var rdpOk = RemoteAccessService.SetWindowsRdp(true, out var rdpMessage);
-            if (rdpOk)
-                RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out _);
             return RuleReply(rdpOk ? rdpMessage + "\n\n" + RemoteAccessService.Describe() : rdpMessage);
-        }
-
-        // 远程来源 IP 白名单：允许远程IP 1.2.3.4,100.64.0.0/10；说「允许远程IP 清空」恢复不限
-        if (text.Contains("允许远程进行", StringComparison.Ordinal)
-            || text.Contains("允许远程IP", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("远程白名单", StringComparison.Ordinal))
-        {
-            var raw = text;
-            foreach (var prefix in new[] { "允许远程进行", "允许远程IP", "远程白名单" })
-                raw = raw.Replace(prefix, string.Empty, StringComparison.OrdinalIgnoreCase);
-            raw = raw.Trim(' ', '：', ':', '。', '，', ',');
-
-            if (raw.Contains("清空", StringComparison.Ordinal)
-                || raw.Contains("取消", StringComparison.Ordinal)
-                || raw.Contains("重置", StringComparison.Ordinal))
-            {
-                Settings.RemoteAllowedIps = string.Empty;
-                SaveSettings();
-                RemoteAccessService.ApplyAllowedIps(string.Empty, out var clearMessage);
-                return RuleReply(clearMessage);
-            }
-
-            var ips = RemoteAccessService.ParseAllowedIps(raw);
-            if (ips.Count == 0)
-                return RuleReply("没识别到合法的 IP/CIDR。例子：「允许远程IP 1.2.3.4」或「允许远程IP 1.2.3.4,100.64.0.0/10」。");
-
-            Settings.RemoteAllowedIps = string.Join(",", ips);
-            SaveSettings();
-            var ok = RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out var secMessage);
-            return RuleReply(ok ? secMessage : secMessage);
-        }
-
-        if (text.Contains("公网IP", StringComparison.OrdinalIgnoreCase)
-            || text.Contains("公网ip", StringComparison.OrdinalIgnoreCase))
-        {
-            var publicIp = await RemoteAccessService.GetPublicIpAsync(ct);
-            return RuleReply($"本机内网 IP：{RemoteAccessService.GetIPv4Addresses()}\n公网出口 IP：{publicIp}\n" +
-                             "（若公网 IP 与路由器 WAN 不一致，说明在运营商 NAT 后面，端口映射用不了，建议 Tailscale/ZeroTier）");
-        }
-
-        if (text.Contains("远程安全", StringComparison.Ordinal) || text.Contains("安全防护", StringComparison.Ordinal))
-        {
-            RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out var remoteSecMessage);
-            return RuleReply(remoteSecMessage + "\n" + RemoteAccessService.Describe());
         }
 
         if (text.Contains("关闭远程", StringComparison.Ordinal)
@@ -915,15 +869,6 @@ public sealed class ButlerRuntime : IAsyncDisposable
                    + (skipped > 0 ? $"，跳过 {skipped} 个高风险动作（需要单独确认）。" : "。");
         AddChat("Butler", text);
         StateChanged?.Invoke(state);
-
-        // 服务器状态：套用来源 IP 限制（已启用 NLA + 账户锁定）。
-        if (state.Id == "server")
-        {
-            if (RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out var remoteSecMessage))
-                AddChat("系统", remoteSecMessage);
-            else
-                _log.Warn(remoteSecMessage);
-        }
 
         // 刚进入学习状态时先计时，看完一节再出题，避免一打开就弹题。
         if (state.Id == "study")

@@ -27,18 +27,4 @@ public class RemoteAccessServiceTests
         var addresses = RemoteAccessService.GetIPv4Addresses();
         Assert.False(string.IsNullOrWhiteSpace(addresses));
     }
-
-    [Fact]
-    public void ParseAllowedIps_AcceptsValidAndSkipsJunk()
-    {
-        var list = RemoteAccessService.ParseAllowedIps("1.2.3.4, 100.64.0.0/10；bad-ip, 999.1.1.1, 5.6.7.8/33");
-        Assert.Equal(new[] { "1.2.3.4", "100.64.0.0/10" }, list);
-    }
-
-    [Fact]
-    public void ParseAllowedIps_EmptyReturnsEmpty()
-    {
-        Assert.Empty(RemoteAccessService.ParseAllowedIps(""));
-        Assert.Empty(RemoteAccessService.ParseAllowedIps(null));
-    }
 }

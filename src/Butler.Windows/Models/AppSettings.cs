@@ -99,9 +99,6 @@ public sealed class AppSettings
     /// <summary>标题关键词认不出来时，是否让模型判断当前内容是不是在学习。</summary>
     public bool AutoStudyClassify { get; set; } = true;
 
-    /// <summary>允许远程连接本机的来源 IP/CIDR（逗号分隔）；留空表示不限（公网可访问，已用 NLA+账户锁定加固）。</summary>
-    public string RemoteAllowedIps { get; set; } = string.Empty;
-
     public string CurrentStateId { get; set; } = "daily";
     public List<StateDefinition> CustomStates { get; set; } = new();
 
