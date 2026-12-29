@@ -72,6 +72,15 @@ public class StateCatalogTests : IDisposable
     private readonly string _dir = TestPaths.NewDir("catalog");
 
     [Fact]
+    public void ServerState_IsImmediateMonitorOffShortcut()
+    {
+        var server = Assert.Single(AppSettings.BuiltInStates, s => s.Id == "server");
+        Assert.Equal("服务器", server.Name);
+        Assert.Contains(server.Sequence,
+            a => a.Type == "set_system" && a.Payload == "monitor_off=now");
+    }
+
+    [Fact]
     public void DefaultCatalog_ContainsBuiltInStates()
     {
         var settings = new AppSettings();

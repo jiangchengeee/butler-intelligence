@@ -149,6 +149,12 @@ public sealed class AppSettings
                 new("set_system", "power_plan=balanced")
             }),
         new StateDefinition(
+            "server", "服务器", "点击立即熄屏，主机保持在线（远程连接用系统 RDP + Tailscale）",
+            new List<ButlerAction>
+            {
+                new("set_system", "monitor_off=now")
+            }),
+        new StateDefinition(
             "rest", "休息", "省电模式、关闭通知",
             new List<ButlerAction>
             {

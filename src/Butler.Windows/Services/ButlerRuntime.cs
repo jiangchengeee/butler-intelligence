@@ -826,6 +826,12 @@ public sealed class ButlerRuntime : IAsyncDisposable
         // 工作/游戏/学习状态立即进入不休眠；切走时恢复。
         UpdateMediaAwake();
 
+        if (state.Id == "server")
+        {
+            AddChat("系统", "服务器状态：屏幕已关闭，主机保持在线；远程连接不受影响。移动鼠标/按键盘可点亮屏幕。");
+            _log.Info("服务器状态：已立即关闭屏幕，保持系统在线。");
+        }
+
         await Task.CompletedTask;
         return true;
     }
@@ -1688,12 +1694,14 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private bool IsIdleWakeState() =>
         CurrentState.Id is "work" or "game" or "study";
 
-    /// <summary>看视频/处于工作、游戏、学习状态时阻止 Windows 关屏/睡眠。</summary>
+    private bool IsServerState() => CurrentState.Id == "server";
+
+    /// <summary>看视频/工作/游戏/学习时阻止关屏和睡眠；服务器状态只保系统在线、允许熄屏。</summary>
     private void UpdateMediaAwake()
     {
         try
         {
-            var watching = IsWatchingMedia() || IsIdleWakeState();
+            var watching = IsWatchingMedia() || IsIdleWakeState() || IsServerState();
             if (!watching)
             {
                 _mediaWatching = false;
@@ -1717,7 +1725,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
             _mediaAwakeThread.Start();
             _log.Info(IsIdleWakeState()
                 ? $"当前处于「{CurrentState.Name}」状态，已阻止 Windows 关屏/睡眠。"
-                : "检测到正在播放视频/媒体，已阻止 Windows 关屏/睡眠。");
+                : IsServerState()
+                    ? "当前处于「服务器」状态，保持系统在线（允许熄屏）。"
+                    : "检测到正在播放视频/媒体，已阻止 Windows 关屏/睡眠。");
         }
         catch
         {
@@ -1731,14 +1741,20 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             while (_mediaWatching && !_stopping)
             {
-                SetThreadExecutionState(EsContinuous | EsDisplayRequired | EsSystemRequired);
+                // 服务器状态只要求系统不睡眠（ES_SYSTEM_REQUIRED），不要求屏幕常亮，
+                // 否则会像旧版那样阻止熄屏。
+                var displayRequired = IsIdleWakeState()
+                                      || (!IsServerState() && IsWatchingMedia());
+                var flags = EsContinuous | EsSystemRequired
+                            | (displayRequired ? EsDisplayRequired : 0);
+                SetThreadExecutionState(flags);
                 Thread.Sleep(TimeSpan.FromSeconds(20));
             }
         }
         finally
         {
             SetThreadExecutionState(EsContinuous);
-            _log.Info("视频/媒体已停止，恢复 Windows 正常空闲策略。");
+            _log.Info("已恢复 Windows 正常空闲策略。");
         }
     }
 
@@ -1805,7 +1821,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         // 看视频/直播时没有键鼠输入，但人是在的：不要关屏、不要休眠。
         // 工作/游戏/学习状态下也一律不自动休眠（用户要求）。
         // 5 分钟内检测到过媒体也算（避免取前台瞬间误判导致黑屏）。
-        if (IsIdleWakeState())
+        if (IsIdleWakeState() || IsServerState())
         {
             _log.Info($"已空闲 {idle.TotalMinutes:F0} 分钟，当前处于「{CurrentState.Name}」状态，不自动休眠。");
             return;

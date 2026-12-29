@@ -228,6 +228,11 @@ public sealed class WindowsSystemAdapter : ISystemAdapter
                     notes.Add($"主题 → {value}");
                     break;
 
+                case "monitor_off":
+                    TurnOffMonitor();
+                    notes.Add("屏幕 → 立即关闭");
+                    break;
+
                 case "autostart":
                     var item = value.StartsWith("off:", StringComparison.OrdinalIgnoreCase)
                         ? value[4..]
