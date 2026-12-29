@@ -429,7 +429,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             var rdpOk = RemoteAccessService.SetWindowsRdp(true, out var rdpMessage);
             if (rdpOk)
-                RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out _, Settings.AllowPublicRemoteAccess);
+                RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out _);
             return RuleReply(rdpOk ? rdpMessage + "\n\n" + RemoteAccessService.Describe() : rdpMessage);
         }
 
@@ -449,8 +449,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
             {
                 Settings.RemoteAllowedIps = string.Empty;
                 SaveSettings();
-                RemoteAccessService.ApplyAllowedIps(
-                    string.Empty, out var clearMessage, Settings.AllowPublicRemoteAccess);
+                RemoteAccessService.ApplyAllowedIps(string.Empty, out var clearMessage);
                 return RuleReply(clearMessage);
             }
 
@@ -460,8 +459,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
 
             Settings.RemoteAllowedIps = string.Join(",", ips);
             SaveSettings();
-            var ok = RemoteAccessService.ApplyAllowedIps(
-                Settings.RemoteAllowedIps, out var secMessage, Settings.AllowPublicRemoteAccess);
+            var ok = RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out var secMessage);
             return RuleReply(ok ? secMessage : secMessage);
         }
 
@@ -473,26 +471,9 @@ public sealed class ButlerRuntime : IAsyncDisposable
                              "（若公网 IP 与路由器 WAN 不一致，说明在运营商 NAT 后面，端口映射用不了，建议 Tailscale/ZeroTier）");
         }
 
-        if (text.Contains("允许公网远程", StringComparison.Ordinal)
-            || text.Contains("开启公网远程", StringComparison.Ordinal)
-            || text.Contains("关闭公网远程", StringComparison.Ordinal)
-            || text.Contains("禁止公网远程", StringComparison.Ordinal))
-        {
-            var allow = text.Contains("允许", StringComparison.Ordinal)
-                        || text.Contains("开启", StringComparison.Ordinal);
-            Settings.AllowPublicRemoteAccess = allow;
-            SaveSettings();
-            RemoteAccessService.ApplyAllowedIps(
-                Settings.RemoteAllowedIps, out var publicSecMessage, allow);
-            return RuleReply((allow
-                ? "已允许远程桌面从公网访问（仍启用 NLA + 账户锁定；建议设置来源 IP 白名单或改用 Tailscale）。\n"
-                : "已禁止公网访问：远程桌面只允许局域网 + Tailscale 内网。\n") + publicSecMessage);
-        }
-
         if (text.Contains("远程安全", StringComparison.Ordinal) || text.Contains("安全防护", StringComparison.Ordinal))
         {
-            RemoteAccessService.ApplyAllowedIps(
-                Settings.RemoteAllowedIps, out var remoteSecMessage, Settings.AllowPublicRemoteAccess);
+            RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out var remoteSecMessage);
             return RuleReply(remoteSecMessage + "\n" + RemoteAccessService.Describe());
         }
 
@@ -935,12 +916,10 @@ public sealed class ButlerRuntime : IAsyncDisposable
         AddChat("Butler", text);
         StateChanged?.Invoke(state);
 
-        // 服务器状态：套用来源 IP 限制（默认只允许局域网 + Tailscale）。
+        // 服务器状态：套用来源 IP 限制（已启用 NLA + 账户锁定）。
         if (state.Id == "server")
         {
-            if (RemoteAccessService.ApplyAllowedIps(
-                    Settings.RemoteAllowedIps, out var remoteSecMessage,
-                    Settings.AllowPublicRemoteAccess))
+            if (RemoteAccessService.ApplyAllowedIps(Settings.RemoteAllowedIps, out var remoteSecMessage))
                 AddChat("系统", remoteSecMessage);
             else
                 _log.Warn(remoteSecMessage);
