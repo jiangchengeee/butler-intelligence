@@ -397,47 +397,6 @@ public sealed class ButlerRuntime : IAsyncDisposable
             }
         }
 
-        // 服务器状态 / 远程连接
-        if (text.Contains("远程连接信息", StringComparison.Ordinal)
-            || text.Contains("服务器信息", StringComparison.Ordinal))
-            return RuleReply(RemoteAccessService.Describe());
-
-        if (text.Contains("ubuntu", StringComparison.OrdinalIgnoreCase)
-            && (text.Contains("远程", StringComparison.Ordinal)
-                || text.Contains("ssh", StringComparison.OrdinalIgnoreCase)))
-            return RuleReply(RemoteAccessService.UbuntuGuide);
-
-        if (text.Contains("服务器", StringComparison.Ordinal)
-            && (text.Contains("状态", StringComparison.Ordinal)
-                || text.Contains("模式", StringComparison.Ordinal)
-                || text.Contains("当", StringComparison.Ordinal)
-                || text.Contains("远程", StringComparison.Ordinal)))
-        {
-            if (text.Contains("关闭", StringComparison.Ordinal)
-                || text.Contains("退出", StringComparison.Ordinal))
-            {
-                await SwitchStateAsync("daily");
-                return RuleReply("已退出服务器状态。\n\n" + RemoteAccessService.Describe());
-            }
-
-            await SwitchStateAsync("server");
-            return RuleReply("已切换到「服务器」状态。\n\n" + RemoteAccessService.Describe());
-        }
-
-        if (text.Contains("开启远程", StringComparison.Ordinal)
-            || (text.Contains("远程桌面", StringComparison.Ordinal) && text.Contains("开", StringComparison.Ordinal)))
-        {
-            var rdpOk = RemoteAccessService.SetWindowsRdp(true, out var rdpMessage);
-            return RuleReply(rdpOk ? rdpMessage + "\n\n" + RemoteAccessService.Describe() : rdpMessage);
-        }
-
-        if (text.Contains("关闭远程", StringComparison.Ordinal)
-            || (text.Contains("远程桌面", StringComparison.Ordinal) && text.Contains("关", StringComparison.Ordinal)))
-        {
-            RemoteAccessService.SetWindowsRdp(false, out var rdpMessage);
-            return RuleReply(rdpMessage);
-        }
-
         // 用户声明学习主题：「我在学 C++ 继承」/「学习主题是数据库」
         if (text.StartsWith("我正在学", StringComparison.Ordinal)
             || text.StartsWith("我在学", StringComparison.Ordinal)
@@ -819,7 +778,6 @@ public sealed class ButlerRuntime : IAsyncDisposable
     public async Task<bool> SwitchStateAsync(string stateId, bool confirmed = false)
     {
         StateDefinition state;
-        var previousStateId = CurrentState.Id;
         try
         {
             state = _catalog.SwitchTo(stateId);
@@ -828,15 +786,6 @@ public sealed class ButlerRuntime : IAsyncDisposable
         {
             AddChat("系统", ex.Message);
             return false;
-        }
-
-        // 离开服务器状态时自动关闭 Windows 远程桌面，减少暴露面。
-        if (previousStateId == "server" && state.Id != "server")
-        {
-            if (RemoteAccessService.SetWindowsRdp(false, out var offMessage))
-                AddChat("系统", offMessage);
-            else
-                _log.Warn($"离开服务器状态时关闭远程桌面失败：{offMessage}");
         }
 
         var executed = 0;
@@ -1737,7 +1686,7 @@ public sealed class ButlerRuntime : IAsyncDisposable
     private DateTimeOffset _lastMediaSeenAt = DateTimeOffset.MinValue;
 
     private bool IsIdleWakeState() =>
-        CurrentState.Id is "work" or "game" or "study" or "server";
+        CurrentState.Id is "work" or "game" or "study";
 
     /// <summary>看视频/处于工作、游戏、学习状态时阻止 Windows 关屏/睡眠。</summary>
     private void UpdateMediaAwake()
