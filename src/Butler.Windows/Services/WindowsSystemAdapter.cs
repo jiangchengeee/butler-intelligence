@@ -74,7 +74,9 @@ public sealed class WindowsSystemAdapter : ISystemAdapter
 
     public static void TurnOffMonitor()
     {
-        NativeMethods.SendMessage(
+        // 用 PostMessage 广播：SendMessage(HWND_BROADCAST) 会等待所有顶层窗口处理完，
+        // 只要有窗口不响应就会把调用线程（状态切换所在的 UI 线程）一直卡住。
+        NativeMethods.PostMessage(
             NativeMethods.HWND_BROADCAST,
             NativeMethods.WM_SYSCOMMAND,
             new IntPtr(NativeMethods.SC_MONITORPOWER),
