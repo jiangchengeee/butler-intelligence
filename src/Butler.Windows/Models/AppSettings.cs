@@ -149,6 +149,13 @@ public sealed class AppSettings
                 new("set_system", "power_plan=balanced")
             }),
         new StateDefinition(
+            "server", "服务器", "保持常亮，开启远程桌面/SSH，供远程连接与操控",
+            new List<ButlerAction>
+            {
+                new("set_system", "notifications=off"),
+                new("set_system", "remote_access=on")
+            }),
+        new StateDefinition(
             "rest", "休息", "省电模式、关闭通知",
             new List<ButlerAction>
             {

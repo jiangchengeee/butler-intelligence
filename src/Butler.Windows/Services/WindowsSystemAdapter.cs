@@ -241,6 +241,17 @@ public sealed class WindowsSystemAdapter : ISystemAdapter
                     }
                     break;
 
+                case "remote_access":
+                    var wantRemote = value is "on" or "1" or "true" or "开";
+                    if (RemoteAccessService.SetWindowsRdp(wantRemote, out var remoteMessage))
+                        notes.Add(remoteMessage);
+                    else
+                    {
+                        notes.Add(remoteMessage);
+                        ok = false;
+                    }
+                    break;
+
                 default:
                     notes.Add($"未知设置项 {key}");
                     ok = false;
